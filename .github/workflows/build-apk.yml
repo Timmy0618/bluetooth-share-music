@@ -43,6 +43,9 @@ jobs:
             echo "name=1.0.2-dev.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Run Audio Quality & Unit Tests
+        run: ./gradlew testDebugUnitTest --no-daemon
+
       - name: Build Debug APK
         run: ./gradlew assembleDebug --no-daemon -PappVersionName=${{ steps.version.outputs.name }}
 
