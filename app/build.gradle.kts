@@ -4,6 +4,26 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+fun gitCommitCount(): Int {
+    return try {
+        val process = ProcessBuilder("git", "rev-list", "--count", "HEAD")
+            .directory(rootProject.projectDir)
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().readText().trim()
+        process.waitFor()
+        output.toIntOrNull()?.coerceAtLeast(1) ?: 1
+    } catch (_: Exception) {
+        1
+    }
+}
+
+val resolvedVersionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull()
+    ?: gitCommitCount()
+val resolvedVersionName = (project.findProperty("appVersionName") as? String)
+    ?.takeIf { it.isNotBlank() }
+    ?: "1.0.2"
+
 android {
     namespace = "com.soundlink.app"
     compileSdk = 36
@@ -12,15 +32,28 @@ android {
         applicationId = "com.soundlink.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("soundlink-dev.jks")
+            storePassword = "soundlink123"
+            keyAlias = "soundlink"
+            keyPassword = "soundlink123"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -39,6 +72,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

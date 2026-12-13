@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.soundlink.app.BuildConfig
 import com.soundlink.app.model.ConnectionState
 import com.soundlink.app.model.DiscoveredPeer
 import com.soundlink.app.model.SessionUiState
@@ -106,11 +107,25 @@ fun DiscoveryScreen(
                 )
             }
             Column {
-                Text(
-                    text = "SoundLink",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "SoundLink",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AccentCyan,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(AccentCyan.copy(alpha = 0.14f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
                 Text(
                     text = "雙向即時音訊分享 · 連線後自由選擇收聽",
                     style = MaterialTheme.typography.bodySmall,
