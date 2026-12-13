@@ -8,10 +8,12 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.soundlink.app.MainActivity
 import com.soundlink.app.audio.RemoteAudioPlayer
@@ -36,6 +38,9 @@ import kotlinx.coroutines.flow.update
 import java.io.InputStream
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 class AudioShareService : Service(), TransportListener {
 
@@ -63,6 +68,10 @@ class AudioShareService : Service(), TransportListener {
     private lateinit var remoteAudioPlayer: RemoteAudioPlayer
 
     private var isForegroundActive = false
+    private val pingScheduler = Executors.newSingleThreadScheduledExecutor()
+    private var pingTask: ScheduledFuture<*>? = null
+    private var localMutedByApp = false
+    private var savedLocalMediaVolume: Int? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -95,7 +104,10 @@ class AudioShareService : Service(), TransportListener {
     }
 
     override fun onDestroy() {
+        stopPingLoop()
+        restoreLocalSpeakerIfMuted()
         disconnect()
+        pingScheduler.shutdownNow()
         super.onDestroy()
     }
 
@@ -123,6 +135,13 @@ class AudioShareService : Service(), TransportListener {
 
     fun setSelectedShareApps(apps: List<ShareableApp>) {
         _uiState.update { it.copy(selectedShareApps = apps) }
+    }
+
+    fun setPlayLocalAudioWhileSharing(playLocal: Boolean) {
+        _uiState.update { it.copy(playLocalAudioWhileSharing = playLocal) }
+        if (_uiState.value.isSharingMyAudio && _uiState.value.myAudioSource == AudioSourceType.SYSTEM_AUDIO) {
+            applyLocalSpeakerMute(!playLocal)
+        }
     }
 
     fun startSearching() {
@@ -231,6 +250,7 @@ class AudioShareService : Service(), TransportListener {
         }
 
         systemAudioCapturer.start(projection, outStream, targetUids)
+        applyLocalSpeakerMute(!_uiState.value.playLocalAudioWhileSharing)
         activeTransport?.sendControl(
             ControlCommand.ShareState(
                 sharing = true,
@@ -277,6 +297,7 @@ class AudioShareService : Service(), TransportListener {
     }
 
     fun stopSharingMyAudio() {
+        restoreLocalSpeakerIfMuted()
         systemAudioCapturer.stop()
         testToneCapturer.stop()
         activeTransport?.closeAudioSendStream()
@@ -314,6 +335,7 @@ class AudioShareService : Service(), TransportListener {
     }
 
     fun disconnect() {
+        stopPingLoop()
         stopSharingMyAudio()
         remoteAudioPlayer.stop()
         activeTransport?.disconnect()
@@ -326,6 +348,7 @@ class AudioShareService : Service(), TransportListener {
                 isSharingMyAudio = false,
                 isPeerSharingAudio = false,
                 isListeningToPeer = false,
+                pingMs = null,
                 txLevel = 0f,
                 rxLevel = 0f
             )
@@ -365,13 +388,16 @@ class AudioShareService : Service(), TransportListener {
                 discoveredPeers = emptyList(),
                 isPeerSharingAudio = false,
                 isListeningToPeer = false,
+                pingMs = null,
                 statusMessage = "已連線至 $peerName"
             )
         }
+        startPingLoop()
         updateNotification()
     }
 
     override fun onDisconnected(reason: String?) {
+        stopPingLoop()
         stopSharingMyAudio()
         remoteAudioPlayer.stop()
         activeTransport = null
@@ -382,6 +408,7 @@ class AudioShareService : Service(), TransportListener {
                 isSharingMyAudio = false,
                 isPeerSharingAudio = false,
                 isListeningToPeer = false,
+                pingMs = null,
                 txLevel = 0f,
                 rxLevel = 0f,
                 statusMessage = reason ?: "已中斷連線"
@@ -421,6 +448,13 @@ class AudioShareService : Service(), TransportListener {
                     )
                 }
             }
+            is ControlCommand.Ping -> {
+                activeTransport?.sendControl(ControlCommand.Pong(cmd.sentAtMs).toJson())
+            }
+            is ControlCommand.Pong -> {
+                val rtt = (SystemClock.elapsedRealtime() - cmd.sentAtMs).coerceAtLeast(1L)
+                _uiState.update { it.copy(pingMs = rtt) }
+            }
             null -> Unit
         }
     }
@@ -436,6 +470,53 @@ class AudioShareService : Service(), TransportListener {
         _uiState.update { it.copy(statusMessage = message) }
     }
     // endregion
+
+    private fun startPingLoop() {
+        stopPingLoop()
+        pingTask = pingScheduler.scheduleWithFixedDelay(
+            {
+                if (_uiState.value.connectionState is ConnectionState.Connected) {
+                    activeTransport?.sendControl(
+                        ControlCommand.Ping(SystemClock.elapsedRealtime()).toJson()
+                    )
+                }
+            },
+            300L,
+            2000L,
+            TimeUnit.MILLISECONDS
+        )
+    }
+
+    private fun stopPingLoop() {
+        pingTask?.cancel(false)
+        pingTask = null
+    }
+
+    private fun applyLocalSpeakerMute(shouldMute: Boolean) {
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (shouldMute) {
+            if (!localMutedByApp) {
+                savedLocalMediaVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                localMutedByApp = true
+            }
+            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+        } else {
+            restoreLocalSpeakerIfMuted()
+        }
+    }
+
+    private fun restoreLocalSpeakerIfMuted() {
+        if (!localMutedByApp) return
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+        savedLocalMediaVolume?.let { vol ->
+            if (vol > 0) {
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, vol, 0)
+            }
+        }
+        savedLocalMediaVolume = null
+        localMutedByApp = false
+    }
 
     private fun createTransport(mode: TransportMode): PeerTransport {
         return when (mode) {

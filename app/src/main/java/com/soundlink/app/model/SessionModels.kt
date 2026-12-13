@@ -58,12 +58,14 @@ data class SessionUiState(
     val lanPort: Int = 45678,
     val selectedShareApps: List<ShareableApp> = emptyList(),
     val isSharingMyAudio: Boolean = false,
+    val playLocalAudioWhileSharing: Boolean = true,
     val myAudioSource: AudioSourceType = AudioSourceType.SYSTEM_AUDIO,
     val isPeerSharingAudio: Boolean = false,
     val peerAudioSource: AudioSourceType = AudioSourceType.SYSTEM_AUDIO,
     val peerSourceDetail: String = "",
     val isListeningToPeer: Boolean = false,
     val peerVolume: Float = 0.85f,
+    val pingMs: Long? = null,
     val txLevel: Float = 0f,
     val rxLevel: Float = 0f,
     val statusMessage: String? = null
@@ -83,6 +85,8 @@ sealed class ControlCommand {
         val detail: String = ""
     ) : ControlCommand()
     data class ListenState(val listening: Boolean) : ControlCommand()
+    data class Ping(val sentAtMs: Long) : ControlCommand()
+    data class Pong(val sentAtMs: Long) : ControlCommand()
 
     fun toJson(): String {
         val obj = JSONObject()
@@ -96,6 +100,14 @@ sealed class ControlCommand {
             is ListenState -> {
                 obj.put("cmd", "LISTEN_STATE")
                 obj.put("listening", listening)
+            }
+            is Ping -> {
+                obj.put("cmd", "PING")
+                obj.put("t", sentAtMs)
+            }
+            is Pong -> {
+                obj.put("cmd", "PONG")
+                obj.put("t", sentAtMs)
             }
         }
         return obj.toString()
@@ -114,6 +126,8 @@ sealed class ControlCommand {
                     "LISTEN_STATE" -> ListenState(
                         listening = obj.optBoolean("listening", false)
                     )
+                    "PING" -> Ping(sentAtMs = obj.optLong("t", 0L))
+                    "PONG" -> Pong(sentAtMs = obj.optLong("t", 0L))
                     else -> null
                 }
             } catch (_: Exception) {

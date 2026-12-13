@@ -71,6 +71,7 @@ fun SessionScreen(
     connected: ConnectionState.Connected,
     installedApps: List<ShareableApp>,
     onSelectedAppsChange: (List<ShareableApp>) -> Unit,
+    onTogglePlayLocalWhileSharing: (Boolean) -> Unit,
     onToggleListenPeer: (Boolean) -> Unit,
     onPeerVolumeChange: (Float) -> Unit,
     onStartShareSystemAudio: () -> Unit,
@@ -116,15 +117,37 @@ fun SessionScreen(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        Text(
-                            text = if (connected.mode == TransportMode.NEARBY) {
-                                "近場無網路直連 (Nearby P2P)"
-                            } else {
-                                "區域網 / 模擬器直連 (LAN TCP)"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextMuted
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (connected.mode == TransportMode.NEARBY) {
+                                    "近場無網路 (Nearby)"
+                                } else {
+                                    "區域網 (LAN)"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextMuted
+                            )
+                            val ping = state.pingMs
+                            val pingColor = when {
+                                ping == null -> TextMuted
+                                ping < 60L -> AccentMint
+                                ping <= 150L -> AccentAmber
+                                else -> AccentRose
+                            }
+                            Text(
+                                text = if (ping != null) "Ping ${ping}ms" else "Ping --",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = pingColor,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(pingColor.copy(alpha = 0.14f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
                 OutlinedButton(
@@ -274,6 +297,39 @@ fun SessionScreen(
                     level = state.txLevel,
                     activeColor = AccentCyan
                 )
+
+                // Toggle: whether this phone's own speaker plays audio while sharing
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SurfaceElevated)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "分享時本手機同時播放聲音",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = if (state.playLocalAudioWhileSharing) {
+                                "本手機與對方會同時放出聲音"
+                            } else {
+                                "本手機靜音，僅由對方播放（停止分享自動恢復）"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (state.playLocalAudioWhileSharing) TextMuted else AccentAmber
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = state.playLocalAudioWhileSharing,
+                        onCheckedChange = onTogglePlayLocalWhileSharing
+                    )
+                }
 
                 if (!state.isSharingMyAudio) {
                     // Per-app selection row

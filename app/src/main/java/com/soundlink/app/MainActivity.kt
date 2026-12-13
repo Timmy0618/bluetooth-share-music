@@ -120,6 +120,7 @@ class MainActivity : ComponentActivity() {
                                     connected = conn,
                                     installedApps = installedApps,
                                     onSelectedAppsChange = { service?.setSelectedShareApps(it) },
+                                    onTogglePlayLocalWhileSharing = { service?.setPlayLocalAudioWhileSharing(it) },
                                     onToggleListenPeer = { service?.setListeningToPeer(it) },
                                     onPeerVolumeChange = { service?.setPeerVolume(it) },
                                     onStartShareSystemAudio = { requestSystemAudioCapture() },
