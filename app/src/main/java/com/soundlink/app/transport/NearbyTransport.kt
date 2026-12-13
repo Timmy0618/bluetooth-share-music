@@ -31,7 +31,7 @@ class NearbyTransport(
     companion object {
         private const val TAG = "NearbyTransport"
         private const val SERVICE_ID = "com.soundlink.app.NEARBY_AUDIO_V1"
-        private const val PIPE_BUFFER_SIZE = 16384
+        private const val PIPE_BUFFER_SIZE = 65536
     }
 
     override val mode: TransportMode = TransportMode.NEARBY

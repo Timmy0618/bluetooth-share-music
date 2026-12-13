@@ -13,8 +13,11 @@ class RemoteAudioPlayer(
 ) {
     companion object {
         private const val TAG = "RemoteAudioPlayer"
-        // Only drop stale frames when backlog exceeds 80ms (8 x 10ms frames)
-        private const val MAX_QUEUED_FRAMES = 8
+        // Pre-fill 40ms (4 x 10ms frames) before starting playback to prevent jitter underrun clicks
+        private const val PREBUFFER_FRAMES = 4
+        // Nearby Connections delivers Wi-Fi Direct streams in ~32KB bursts (~160ms PCM);
+        // only drop 1 frame gently if backlog truly exceeds ~350ms (35 frames)
+        private const val CATCHUP_THRESHOLD_FRAMES = 35
     }
 
     private val running = AtomicBoolean(false)
@@ -55,7 +58,7 @@ class RemoteAudioPlayer(
             AudioConfig.SAMPLE_RATE,
             AudioConfig.CHANNEL_OUT_MASK,
             AudioConfig.ENCODING
-        ).coerceAtLeast(AudioConfig.FRAME_BYTES * 3)
+        ).coerceAtLeast(AudioConfig.FRAME_BYTES * 4)
 
         val track = AudioTrack.Builder()
             .setAudioAttributes(
@@ -77,7 +80,6 @@ class RemoteAudioPlayer(
             .build()
 
         track.setVolume(if (listening) volume else 0f)
-        track.play()
         audioTrack = track
         running.set(true)
 
@@ -97,14 +99,18 @@ class RemoteAudioPlayer(
                     wireBuffer
                 }
 
+                var prebufferedCount = 0
+                var startedPlayback = false
+                var framesSinceDrop = 0
+
                 while (running.get()) {
-                    // Frame-aligned auto-catchup: NEVER use inputStream.skip() (breaks byte alignment on pipes!)
-                    var avail = inputStream.available()
-                    var dropped = 0
-                    while (avail > wireBlockSize * MAX_QUEUED_FRAMES && dropped < 6 && running.get()) {
-                        if (!readExact(inputStream, wireBuffer, wireBlockSize)) return@Thread
-                        avail -= wireBlockSize
-                        dropped++
+                    // Gently drop at most 1 stale frame every 10 frames only when true lag > 350ms
+                    val avail = inputStream.available()
+                    if (avail > wireBlockSize * CATCHUP_THRESHOLD_FRAMES && framesSinceDrop >= 10) {
+                        if (!readExact(inputStream, wireBuffer, wireBlockSize)) break
+                        framesSinceDrop = 0
+                    } else {
+                        framesSinceDrop++
                     }
 
                     if (!readExact(inputStream, wireBuffer, wireBlockSize)) break
@@ -115,7 +121,19 @@ class RemoteAudioPlayer(
 
                     onLevel(AudioConfig.computeRmsLevel(pcmBuffer, pcmBuffer.size))
                     if (listening) {
-                        track.write(pcmBuffer, 0, pcmBuffer.size)
+                        track.write(pcmBuffer, 0, pcmBuffer.size, AudioTrack.WRITE_BLOCKING)
+                        if (!startedPlayback) {
+                            prebufferedCount++
+                            if (prebufferedCount >= PREBUFFER_FRAMES) {
+                                track.play()
+                                startedPlayback = true
+                            }
+                        }
+                    } else if (startedPlayback) {
+                        track.pause()
+                        track.flush()
+                        startedPlayback = false
+                        prebufferedCount = 0
                     }
                 }
             } catch (e: Exception) {
