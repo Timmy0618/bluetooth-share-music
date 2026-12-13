@@ -157,6 +157,9 @@ class LanTcpTransport(
     private fun attachSocket(socket: Socket, myName: String) {
         try {
             socket.tcpNoDelay = true
+            socket.keepAlive = true
+            // Ping runs every 5s; if zero bytes arrive for 15s, break out of half-open zombie socket
+            socket.soTimeout = 15_000
             activeSocket = socket
             val outStream = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 8192))
             val inStream = DataInputStream(BufferedInputStream(socket.getInputStream(), 8192))
@@ -232,7 +235,8 @@ class LanTcpTransport(
                 }
                 out.flush()
             } catch (e: IOException) {
-                Log.w(TAG, "sendFrame failed: ${e.message}")
+                Log.w(TAG, "sendFrame failed, closing dead socket: ${e.message}")
+                cleanupActiveSocket()
             }
         }
     }

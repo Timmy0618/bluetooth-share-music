@@ -59,6 +59,7 @@ class AudioSessionController(
     @Volatile
     private var isPeerListening = false
 
+    @Volatile
     private var activeTransport: PeerTransport? = null
     private var isForegroundActive = false
 

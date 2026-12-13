@@ -158,6 +158,55 @@ class LanConnectivityTransportTest {
         }
     }
 
+    @Test
+    fun secondConsecutiveConnectionExchangesControlFramesCleanly() {
+        val port = ServerSocket(0).use { it.localPort }
+
+        repeat(2) { round ->
+            val connectedLatch = CountDownLatch(2)
+            val pongLatch = CountDownLatch(1)
+
+            lateinit var server: LanTcpTransport
+            server = LanTcpTransport(port, object : NoOpListener() {
+                override fun onConnected(peerId: String, peerName: String, mode: TransportMode) {
+                    connectedLatch.countDown()
+                }
+
+                override fun onControlReceived(json: String) {
+                    if (json.contains("PING")) {
+                        server.sendControl("""{"cmd":"PONG","t":42}""")
+                    }
+                }
+            })
+
+            val client = LanTcpTransport(port + 1, object : NoOpListener() {
+                override fun onConnected(peerId: String, peerName: String, mode: TransportMode) {
+                    connectedLatch.countDown()
+                }
+
+                override fun onControlReceived(json: String) {
+                    if (json.contains("PONG")) {
+                        pongLatch.countDown()
+                    }
+                }
+            })
+
+            try {
+                server.startDiscoveryAndAdvertising("HostPhone")
+                Thread.sleep(150)
+                client.connectToPeer("127.0.0.1:$port", "GuestPhone")
+                assertTrue("Round ${round + 1}: failed to connect", connectedLatch.await(5, TimeUnit.SECONDS))
+
+                client.sendControl("""{"cmd":"PING","t":42}""")
+                assertTrue("Round ${round + 1}: Ping/Pong did not arrive", pongLatch.await(5, TimeUnit.SECONDS))
+            } finally {
+                client.disconnect()
+                server.disconnect()
+                Thread.sleep(100)
+            }
+        }
+    }
+
     private class FakeNsdPort : NsdPort {
         val running = AtomicBoolean(false)
         val stopCalls = AtomicInteger(0)
