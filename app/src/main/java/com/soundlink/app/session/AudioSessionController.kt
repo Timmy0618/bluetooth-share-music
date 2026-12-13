@@ -420,14 +420,26 @@ class AudioSessionController(
     override fun onConnected(peerId: String, peerName: String, mode: TransportMode) {
         isPeerListening = false
         playbackSession.setListening(false)
+        // Nearby/Bluetooth RFCOMM (~1.2 Mbps) saturates on 1.54 Mbps PCM lossless causing 2000ms+ bufferbloat;
+        // auto-select 4:1 ADPCM (~388 kbps) on Nearby, and lossless PCM on high-speed Wi-Fi/LAN.
+        val recommendedCodec = if (mode == TransportMode.NEARBY) {
+            AudioCodec.ADPCM_LOW_BW
+        } else {
+            AudioCodec.PCM_LOSSLESS
+        }
         _uiState.update {
             it.copy(
                 connectionState = ConnectionState.Connected(peerId, peerName, mode),
                 discoveredPeers = emptyList(),
+                audioCodec = recommendedCodec,
                 isPeerSharingAudio = false,
                 isListeningToPeer = false,
                 pingMs = null,
-                statusMessage = "已連線至 $peerName"
+                statusMessage = if (mode == TransportMode.NEARBY) {
+                    "已連線至 $peerName（藍牙/近場模式已自動切換 4:1 省頻寬避免卡頓）"
+                } else {
+                    "已連線至 $peerName"
+                }
             )
         }
         pingSchedulerPort.start(initialDelayMs = 300L, periodMs = 5000L) {

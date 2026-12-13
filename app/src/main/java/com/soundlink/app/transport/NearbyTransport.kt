@@ -31,7 +31,8 @@ class NearbyTransport(
     companion object {
         private const val TAG = "NearbyTransport"
         private const val SERVICE_ID = "com.soundlink.app.NEARBY_AUDIO_V1"
-        private const val PIPE_BUFFER_SIZE = 65536
+        // 32KB avoids >1s bufferbloat over Bluetooth RFCOMM while still absorbing Wi-Fi Direct bursts
+        private const val PIPE_BUFFER_SIZE = 32768
     }
 
     override val mode: TransportMode = TransportMode.NEARBY

@@ -50,6 +50,7 @@ class AudioSessionControllerTest {
 
         env.controller.onConnected("ep-1", "PhoneB", TransportMode.NEARBY)
         assertTrue(env.controller.uiState.value.connectionState is ConnectionState.Connected)
+        assertEquals(com.soundlink.app.audio.AudioCodec.ADPCM_LOW_BW, env.controller.uiState.value.audioCodec)
         assertTrue(env.pingScheduler.isRunning)
     }
 

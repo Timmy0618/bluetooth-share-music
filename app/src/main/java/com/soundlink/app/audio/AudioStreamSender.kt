@@ -58,7 +58,10 @@ class AudioStreamSender(
     ): Stats {
         val pcmBuffer = ByteArray(AudioConfig.FRAME_BYTES)
         val adpcmEncoder = if (codec == AudioCodec.ADPCM_LOW_BW) ImaAdpcmCodec.Encoder() else null
-        val adpcmBlock = if (codec == AudioCodec.ADPCM_LOW_BW) ByteArray(ImaAdpcmCodec.BLOCK_BYTES) else null
+        // Batch 2 ADPCM blocks (20ms = 972 bytes) per write to halve Bluetooth/Nearby packet overhead
+        val adpcmBatchBuffer = if (codec == AudioCodec.ADPCM_LOW_BW) ByteArray(ImaAdpcmCodec.BLOCK_BYTES * 2) else null
+        val adpcmSingleBlock = if (codec == AudioCodec.ADPCM_LOW_BW) ByteArray(ImaAdpcmCodec.BLOCK_BYTES) else null
+        var adpcmBatchOffset = 0
 
         var framesRead = 0
         var framesSent = 0
@@ -73,14 +76,23 @@ class AudioStreamSender(
 
                 // Save radio & CPU power: skip transmitting when peer is muted
                 if (shouldSendPacket()) {
-                    if (adpcmEncoder != null && adpcmBlock != null) {
-                        adpcmEncoder.encodeBlock(pcmBuffer, adpcmBlock)
-                        outputStream.write(adpcmBlock, 0, adpcmBlock.size)
+                    if (adpcmEncoder != null && adpcmBatchBuffer != null && adpcmSingleBlock != null) {
+                        adpcmEncoder.encodeBlock(pcmBuffer, adpcmSingleBlock)
+                        System.arraycopy(adpcmSingleBlock, 0, adpcmBatchBuffer, adpcmBatchOffset, adpcmSingleBlock.size)
+                        adpcmBatchOffset += adpcmSingleBlock.size
+                        if (adpcmBatchOffset >= adpcmBatchBuffer.size) {
+                            outputStream.write(adpcmBatchBuffer, 0, adpcmBatchOffset)
+                            adpcmBatchOffset = 0
+                        }
                     } else {
                         outputStream.write(pcmBuffer, 0, pcmBuffer.size)
                     }
                     framesSent++
                 } else {
+                    if (adpcmBatchOffset > 0 && adpcmBatchBuffer != null) {
+                        outputStream.write(adpcmBatchBuffer, 0, adpcmBatchOffset)
+                        adpcmBatchOffset = 0
+                    }
                     framesSkippedByMute++
                 }
 
@@ -88,6 +100,9 @@ class AudioStreamSender(
                 if ((frameCounter++ and 7) == 0) {
                     onLevel(AudioConfig.computeRmsLevel(pcmBuffer, pcmBuffer.size))
                 }
+            }
+            if (adpcmBatchOffset > 0 && adpcmBatchBuffer != null) {
+                outputStream.write(adpcmBatchBuffer, 0, adpcmBatchOffset)
             }
         } catch (_: Exception) {
             // Stream closed or interrupted
