@@ -55,17 +55,16 @@ class SystemAudioCapturer(
             .setChannelMask(AudioConfig.CHANNEL_IN_MASK)
             .build()
 
-        // Use 1x hardware minimum buffer for lowest possible capture latency
         val minBuf = AudioRecord.getMinBufferSize(
             AudioConfig.SAMPLE_RATE,
             AudioConfig.CHANNEL_IN_MASK,
             AudioConfig.ENCODING
-        ).coerceAtLeast(AudioConfig.FRAME_BYTES)
+        ).coerceAtLeast(AudioConfig.FRAME_BYTES * 3)
 
         val record = try {
             AudioRecord.Builder()
                 .setAudioFormat(audioFormat)
-                .setBufferSizeInBytes(minBuf)
+                .setBufferSizeInBytes(minBuf * 2)
                 .setAudioPlaybackCaptureConfig(captureConfig)
                 .build()
         } catch (e: Exception) {

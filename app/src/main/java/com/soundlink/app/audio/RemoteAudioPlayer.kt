@@ -13,8 +13,8 @@ class RemoteAudioPlayer(
 ) {
     companion object {
         private const val TAG = "RemoteAudioPlayer"
-        // If more than 40ms (4 x 10ms frames) accumulate in the pipe, drop stale frames to stay real-time
-        private const val MAX_QUEUED_FRAMES = 4
+        // Only drop stale frames when backlog exceeds 80ms (8 x 10ms frames)
+        private const val MAX_QUEUED_FRAMES = 8
     }
 
     private val running = AtomicBoolean(false)
@@ -51,12 +51,11 @@ class RemoteAudioPlayer(
     fun start(inputStream: InputStream) {
         stop()
 
-        // Use 1x hardware minimum buffer for lowest possible output latency
         val minBuf = AudioTrack.getMinBufferSize(
             AudioConfig.SAMPLE_RATE,
             AudioConfig.CHANNEL_OUT_MASK,
             AudioConfig.ENCODING
-        ).coerceAtLeast(AudioConfig.FRAME_BYTES)
+        ).coerceAtLeast(AudioConfig.FRAME_BYTES * 3)
 
         val track = AudioTrack.Builder()
             .setAudioAttributes(
@@ -72,7 +71,7 @@ class RemoteAudioPlayer(
                     .setChannelMask(AudioConfig.CHANNEL_OUT_MASK)
                     .build()
             )
-            .setBufferSizeInBytes(minBuf)
+            .setBufferSizeInBytes(minBuf * 2)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             .build()
@@ -99,16 +98,13 @@ class RemoteAudioPlayer(
                 }
 
                 while (running.get()) {
-                    // Auto-catchup: drop stale queued frames if wireless jitter built up backlog
-                    val avail = inputStream.available()
-                    if (avail > wireBlockSize * MAX_QUEUED_FRAMES) {
-                        val framesToDrop = (avail / wireBlockSize) - 1
-                        var bytesToSkip = framesToDrop.toLong() * wireBlockSize.toLong()
-                        while (bytesToSkip > 0 && running.get()) {
-                            val skipped = inputStream.skip(bytesToSkip)
-                            if (skipped <= 0) break
-                            bytesToSkip -= skipped
-                        }
+                    // Frame-aligned auto-catchup: NEVER use inputStream.skip() (breaks byte alignment on pipes!)
+                    var avail = inputStream.available()
+                    var dropped = 0
+                    while (avail > wireBlockSize * MAX_QUEUED_FRAMES && dropped < 6 && running.get()) {
+                        if (!readExact(inputStream, wireBuffer, wireBlockSize)) return@Thread
+                        avail -= wireBlockSize
+                        dropped++
                     }
 
                     if (!readExact(inputStream, wireBuffer, wireBlockSize)) break
