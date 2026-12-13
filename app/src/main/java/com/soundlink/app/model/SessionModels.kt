@@ -6,6 +6,7 @@ import org.json.JSONObject
 
 enum class TransportMode {
     NEARBY,
+    WIFI_DIRECT,
     LAN
 }
 
@@ -52,11 +53,15 @@ data class ShareableApp(
 
 data class SessionUiState(
     val deviceName: String = defaultDeviceName(),
-    val transportMode: TransportMode = TransportMode.NEARBY,
+    val transportMode: TransportMode = TransportMode.LAN,
     val connectionState: ConnectionState = ConnectionState.Idle,
     val discoveredPeers: List<DiscoveredPeer> = emptyList(),
     val localIpAddress: String = "未知",
     val lanPort: Int = 45678,
+    val qrPayloadString: String? = null,
+    val hotspotSsid: String? = null,
+    val hotspotPassphrase: String? = null,
+    val isLocalHotspotActive: Boolean = false,
     val selectedShareApps: List<ShareableApp> = emptyList(),
     val isSharingMyAudio: Boolean = false,
     val playLocalAudioWhileSharing: Boolean = true,

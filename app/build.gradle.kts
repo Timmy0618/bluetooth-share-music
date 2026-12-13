@@ -22,7 +22,7 @@ val resolvedVersionCode = (project.findProperty("appVersionCode") as? String)?.t
     ?: gitCommitCount()
 val resolvedVersionName = (project.findProperty("appVersionName") as? String)
     ?.takeIf { it.isNotBlank() }
-    ?: "1.0.6"
+    ?: "1.1.0"
 
 android {
     namespace = "com.soundlink.app"
@@ -94,8 +94,10 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
 
     implementation("com.google.android.gms:play-services-nearby:19.3.0")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

@@ -127,10 +127,10 @@ fun SessionScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = if (connected.mode == TransportMode.NEARBY) {
-                                    "近場無網路 (Nearby)"
-                                } else {
-                                    "區域網 (LAN)"
+                                text = when (connected.mode) {
+                                    TransportMode.NEARBY -> "Nearby 近場"
+                                    TransportMode.WIFI_DIRECT -> "Wi-Fi Direct 直連"
+                                    TransportMode.LAN -> "區域網 / 熱點直連"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextMuted

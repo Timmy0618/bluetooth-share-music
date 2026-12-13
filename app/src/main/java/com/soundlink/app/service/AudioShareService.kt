@@ -25,13 +25,17 @@ import com.soundlink.app.model.ConnectionState
 import com.soundlink.app.model.ControlCommand
 import com.soundlink.app.model.DiscoveredPeer
 import com.soundlink.app.model.PendingConnection
+import com.soundlink.app.model.QrConnectionPayload
 import com.soundlink.app.model.SessionUiState
 import com.soundlink.app.model.ShareableApp
 import com.soundlink.app.model.TransportMode
 import com.soundlink.app.transport.LanTcpTransport
+import com.soundlink.app.transport.LocalHotspotHelper
 import com.soundlink.app.transport.NearbyTransport
+import com.soundlink.app.transport.NsdDiscoveryManager
 import com.soundlink.app.transport.PeerTransport
 import com.soundlink.app.transport.TransportListener
+import com.soundlink.app.transport.WifiDirectTransport
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,6 +68,8 @@ class AudioShareService : Service(), TransportListener {
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
 
     private var activeTransport: PeerTransport? = null
+    private lateinit var nsdDiscoveryManager: NsdDiscoveryManager
+    private lateinit var localHotspotHelper: LocalHotspotHelper
     private lateinit var systemAudioCapturer: SystemAudioCapturer
     private lateinit var testToneCapturer: TestToneCapturer
     private lateinit var remoteAudioPlayer: RemoteAudioPlayer
@@ -83,6 +89,12 @@ class AudioShareService : Service(), TransportListener {
         if (savedName != null) {
             _uiState.update { it.copy(deviceName = savedName) }
         }
+        nsdDiscoveryManager = NsdDiscoveryManager(
+            context = this,
+            onPeerFound = { peer -> onPeerFound(peer) },
+            onPeerLost = { peerId -> onPeerLost(peerId) }
+        )
+        localHotspotHelper = LocalHotspotHelper(this)
         systemAudioCapturer = SystemAudioCapturer(
             onLevel = { level -> _uiState.update { it.copy(txLevel = level) } },
             onError = { msg ->
@@ -156,34 +168,176 @@ class AudioShareService : Service(), TransportListener {
         val state = _uiState.value
         val transport = createTransport(state.transportMode)
         activeTransport = transport
+        val localIp = resolveLocalIpv4()
+        val myName = state.deviceName.ifBlank { SessionUiState.defaultDeviceName() }
 
         _uiState.update {
             it.copy(
                 connectionState = ConnectionState.Searching,
                 discoveredPeers = emptyList(),
-                localIpAddress = resolveLocalIpv4(),
-                statusMessage = if (state.transportMode == TransportMode.LAN) {
-                    "已開啟區域網等待連線（埠號 ${state.lanPort}）"
-                } else {
-                    "正在透過近場無網路探索附近裝置..."
+                localIpAddress = localIp,
+                statusMessage = when (state.transportMode) {
+                    TransportMode.LAN -> "已開啟區域網自動探索與等待連線（Port ${state.lanPort}）"
+                    TransportMode.WIFI_DIRECT -> "正在透過原生 Wi-Fi Direct 掃描附近裝置..."
+                    TransportMode.NEARBY -> "正在透過近場無網路（Nearby）探索附近裝置..."
                 }
             )
         }
-        transport.startDiscoveryAndAdvertising(state.deviceName.ifBlank { SessionUiState.defaultDeviceName() })
+        transport.startDiscoveryAndAdvertising(myName)
+        if (state.transportMode == TransportMode.LAN) {
+            nsdDiscoveryManager.start(myName, state.lanPort)
+            refreshQrPayload()
+        }
     }
 
     fun stopSearching() {
+        nsdDiscoveryManager.stop()
         if (_uiState.value.connectionState !is ConnectionState.Connected) {
             activeTransport?.stopDiscoveryAndAdvertising()
             activeTransport = null
             _uiState.update {
                 it.copy(
                     connectionState = ConnectionState.Idle,
-                    discoveredPeers = emptyList()
+                    discoveredPeers = emptyList(),
+                    qrPayloadString = null
                 )
             }
             stopForegroundIfIdle()
         }
+    }
+
+    fun prepareQrHost(withLocalHotspot: Boolean) {
+        ensureForeground(includeMediaProjection = false)
+        if (_uiState.value.transportMode != TransportMode.LAN) {
+            setTransportMode(TransportMode.LAN)
+        }
+        if (_uiState.value.connectionState !is ConnectionState.Searching) {
+            startSearching()
+        }
+        if (withLocalHotspot) {
+            _uiState.update { it.copy(statusMessage = "正在啟動免流量本地熱點...") }
+            localHotspotHelper.startLocalHotspot(
+                onStarted = { ssid, pass ->
+                    val ip = resolveLocalIpv4()
+                    _uiState.update {
+                        it.copy(
+                            isLocalHotspotActive = true,
+                            hotspotSsid = ssid,
+                            hotspotPassphrase = pass,
+                            localIpAddress = ip,
+                            statusMessage = "本地熱點已開啟：$ssid（掃描 QR Code 即可直連）"
+                        )
+                    }
+                    refreshQrPayload()
+                },
+                onError = { err ->
+                    _uiState.update { it.copy(statusMessage = err) }
+                }
+            )
+        } else {
+            refreshQrPayload()
+        }
+    }
+
+    fun stopLocalHotspot() {
+        localHotspotHelper.stopLocalHotspot()
+        _uiState.update {
+            it.copy(
+                isLocalHotspotActive = false,
+                hotspotSsid = null,
+                hotspotPassphrase = null
+            )
+        }
+        refreshQrPayload()
+    }
+
+    /**
+     * Smart QR Auto-Connect:
+     * 1) If same Wi-Fi LAN IP is reachable, connects directly over LAN TCP (~200ms).
+     * 2) Otherwise, if QR includes LocalOnlyHotspot credentials, auto-joins the offline Wi-Fi hotspot and connects!
+     */
+    fun connectViaQrCode(rawQr: String) {
+        val payload = QrConnectionPayload.parse(rawQr)
+        if (payload == null) {
+            _uiState.update { it.copy(statusMessage = "無效的 SoundLink QR Code") }
+            return
+        }
+        stopSearching()
+        ensureForeground(includeMediaProjection = false)
+
+        val lanTransport = LanTcpTransport(payload.port, this)
+        activeTransport = lanTransport
+        val myName = _uiState.value.deviceName.ifBlank { SessionUiState.defaultDeviceName() }
+
+        _uiState.update {
+            it.copy(
+                transportMode = TransportMode.LAN,
+                connectionState = ConnectionState.Connecting(payload.lanIp ?: payload.hotspotSsid ?: "QR", payload.name),
+                statusMessage = "正在自動選擇最佳方式連線至 ${payload.name}..."
+            )
+        }
+
+        val tryHotspot = {
+            if (!payload.hotspotSsid.isNullOrBlank() && !payload.hotspotPass.isNullOrBlank()) {
+                _uiState.update { it.copy(statusMessage = "切換至免流量本地熱點 ${payload.hotspotSsid}...") }
+                localHotspotHelper.joinHotspotWifi(
+                    ssid = payload.hotspotSsid,
+                    passphrase = payload.hotspotPass,
+                    onConnected = { network ->
+                        val targetIp = payload.hotspotIp ?: "192.168.43.1"
+                        lanTransport.connectToPeerOnNetwork(
+                            host = targetIp,
+                            port = payload.port,
+                            localDeviceName = myName,
+                            socketFactory = network.socketFactory,
+                            timeoutMs = 5000,
+                            onFailure = { err ->
+                                onError("連上熱點後建立通道失敗：${err.localizedMessage}")
+                                onDisconnected("QR 連線失敗")
+                            }
+                        )
+                    },
+                    onFailed = { err ->
+                        onError(err)
+                        onDisconnected("本地熱點連線失敗")
+                    }
+                )
+            } else {
+                onError("無法連上 ${payload.lanIp}，請確認兩台手機在同一個 Wi-Fi，或請對方在 QR Code 畫面開啟「本地熱點」")
+                onDisconnected("區域網連線逾時")
+            }
+        }
+
+        if (!payload.lanIp.isNullOrBlank()) {
+            lanTransport.connectToPeerOnNetwork(
+                host = payload.lanIp,
+                port = payload.port,
+                localDeviceName = myName,
+                socketFactory = null,
+                timeoutMs = 1800,
+                onFailure = { _ -> tryHotspot() }
+            )
+        } else {
+            tryHotspot()
+        }
+    }
+
+    private fun refreshQrPayload() {
+        val state = _uiState.value
+        val ip = resolveLocalIpv4()
+        val qr = QrConnectionPayload(
+            name = state.deviceName.ifBlank { SessionUiState.defaultDeviceName() },
+            lanIp = ip.takeIf { it != "127.0.0.1" && it != "未知" },
+            port = state.lanPort,
+            hotspotSsid = state.hotspotSsid,
+            hotspotPass = state.hotspotPassphrase,
+            hotspotIp = if (state.isLocalHotspotActive) {
+                ip.takeIf { it != "127.0.0.1" && it != "未知" } ?: "192.168.43.1"
+            } else {
+                null
+            }
+        ).toQrString()
+        _uiState.update { it.copy(localIpAddress = ip, qrPayloadString = qr) }
     }
 
     fun connectToPeer(peerId: String) {
@@ -341,6 +495,8 @@ class AudioShareService : Service(), TransportListener {
 
     fun disconnect() {
         stopPingLoop()
+        nsdDiscoveryManager.stop()
+        localHotspotHelper.releaseAll()
         stopSharingMyAudio()
         remoteAudioPlayer.stop()
         activeTransport?.disconnect()
@@ -350,6 +506,10 @@ class AudioShareService : Service(), TransportListener {
             it.copy(
                 connectionState = ConnectionState.Idle,
                 discoveredPeers = emptyList(),
+                qrPayloadString = null,
+                isLocalHotspotActive = false,
+                hotspotSsid = null,
+                hotspotPassphrase = null,
                 isSharingMyAudio = false,
                 isPeerSharingAudio = false,
                 isListeningToPeer = false,
@@ -526,6 +686,7 @@ class AudioShareService : Service(), TransportListener {
     private fun createTransport(mode: TransportMode): PeerTransport {
         return when (mode) {
             TransportMode.NEARBY -> NearbyTransport(this, this)
+            TransportMode.WIFI_DIRECT -> WifiDirectTransport(this, _uiState.value.lanPort, this)
             TransportMode.LAN -> LanTcpTransport(_uiState.value.lanPort, this)
         }
     }

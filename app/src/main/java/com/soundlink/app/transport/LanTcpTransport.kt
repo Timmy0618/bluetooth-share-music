@@ -15,6 +15,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.SocketFactory
 
 /**
  * Framed TCP transport for same Wi-Fi LAN and local dual-emulator testing (via adb forward + 10.0.2.2).
@@ -99,20 +100,34 @@ class LanTcpTransport(
     }
 
     override fun connectToPeer(peerId: String, localDeviceName: String) {
-        localName = localDeviceName
         val parts = peerId.trim().split(":")
         val host = parts[0]
         val port = parts.getOrNull(1)?.toIntOrNull() ?: listenPort
+        connectToPeerOnNetwork(host, port, localDeviceName, socketFactory = null, timeoutMs = 4000)
+    }
 
+    fun connectToPeerOnNetwork(
+        host: String,
+        port: Int,
+        localDeviceName: String,
+        socketFactory: SocketFactory? = null,
+        timeoutMs: Int = 4000,
+        onFailure: ((Exception) -> Unit)? = null
+    ) {
+        localName = localDeviceName
         ioExecutor.execute {
             try {
-                val socket = Socket()
+                val socket = socketFactory?.createSocket() ?: Socket()
                 socket.tcpNoDelay = true
-                socket.connect(InetSocketAddress(host, port), 5000)
+                socket.connect(InetSocketAddress(host, port), timeoutMs)
                 attachSocket(socket, localDeviceName)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to connect to $host:$port", e)
-                listener.onError("連線至 $host:$port 失敗：${e.localizedMessage}")
+                if (onFailure != null) {
+                    onFailure(e)
+                } else {
+                    listener.onError("連線至 $host:$port 失敗：${e.localizedMessage}")
+                }
             }
         }
     }

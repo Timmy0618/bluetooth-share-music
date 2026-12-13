@@ -28,6 +28,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import com.soundlink.app.model.ConnectionState
 import com.soundlink.app.model.SessionUiState
 import com.soundlink.app.model.ShareableApp
@@ -73,6 +75,13 @@ class MainActivity : ComponentActivity() {
             audioService?.startSharingSystemAudio(result.resultCode, data)
         } else {
             audioService?.onError("已取消系統音訊擷取授權")
+        }
+    }
+
+    private val qrScanLauncher = registerForActivityResult(ScanContract()) { result ->
+        val contents = result.contents
+        if (!contents.isNullOrBlank()) {
+            audioService?.connectViaQrCode(contents)
         }
     }
 
@@ -142,7 +151,10 @@ class MainActivity : ComponentActivity() {
                                     onConnectPeer = { peerId -> service?.connectToPeer(peerId) },
                                     onCancelConnecting = { service?.disconnect() },
                                     onAcceptPending = { service?.acceptPendingConnection() },
-                                    onRejectPending = { service?.rejectPendingConnection() }
+                                    onRejectPending = { service?.rejectPendingConnection() },
+                                    onPrepareQrHost = { withHotspot -> service?.prepareQrHost(withHotspot) },
+                                    onStopLocalHotspot = { service?.stopLocalHotspot() },
+                                    onScanQrCode = { launchQrScanner() }
                                 )
                             }
                         }
@@ -217,8 +229,29 @@ class MainActivity : ComponentActivity() {
             .sortedBy { it.label.lowercase() }
     }
 
+    private fun launchQrScanner() {
+        val missing = missingPermissions(listOf(Manifest.permission.CAMERA))
+        if (missing.isNotEmpty()) {
+            pendingAfterPermissions = { startQrScanActivity() }
+            permissionLauncher.launch(missing.toTypedArray())
+        } else {
+            startQrScanActivity()
+        }
+    }
+
+    private fun startQrScanActivity() {
+        val options = ScanOptions().apply {
+            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            setPrompt("請掃描另一台手機的 SoundLink QR Code")
+            setBeepEnabled(false)
+            setOrientationLocked(false)
+        }
+        qrScanLauncher.launch(options)
+    }
+
     private fun allRequiredPermissions(): List<String> = buildList {
         add(Manifest.permission.RECORD_AUDIO)
+        add(Manifest.permission.CAMERA)
         add(Manifest.permission.ACCESS_FINE_LOCATION)
         add(Manifest.permission.ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

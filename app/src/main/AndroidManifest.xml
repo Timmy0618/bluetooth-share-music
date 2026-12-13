@@ -18,6 +18,11 @@
     <!-- LAN / Emulator TCP Socket mode -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+
+    <!-- QR Code scanning -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!-- Audio Capture & Playback -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />

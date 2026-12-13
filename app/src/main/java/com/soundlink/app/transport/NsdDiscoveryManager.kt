@@ -1,0 +1,146 @@
+package com.soundlink.app.transport
+
+import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.util.Log
+import com.soundlink.app.model.DiscoveredPeer
+import com.soundlink.app.model.TransportMode
+import java.net.Inet4Address
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Android NSD (mDNS / Bonjour) discovery for automatic zero-typing LAN / Hotspot peer discovery.
+ */
+class NsdDiscoveryManager(
+    context: Context,
+    private val onPeerFound: (DiscoveredPeer) -> Unit,
+    private val onPeerLost: (String) -> Unit
+) {
+    companion object {
+        private const val TAG = "NsdDiscoveryManager"
+        private const val SERVICE_TYPE = "_soundlink._tcp."
+    }
+
+    private val nsdManager = context.applicationContext.getSystemService(Context.NSD_SERVICE) as NsdManager
+    private var registeredServiceName: String? = null
+    private var registrationListener: NsdManager.RegistrationListener? = null
+    private var discoveryListener: NsdManager.DiscoveryListener? = null
+    private val serviceNameToPeerId = ConcurrentHashMap<String, String>()
+
+    fun start(deviceName: String, port: Int) {
+        stop()
+        registerService(deviceName, port)
+        startDiscovery()
+    }
+
+    private fun registerService(deviceName: String, port: Int) {
+        val info = NsdServiceInfo().apply {
+            serviceName = deviceName.ifBlank { "SoundLink" }
+            serviceType = SERVICE_TYPE
+            setPort(port)
+        }
+        val listener = object : NsdManager.RegistrationListener {
+            override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
+                registeredServiceName = serviceInfo.serviceName
+                Log.i(TAG, "NSD registered: ${serviceInfo.serviceName}")
+            }
+
+            override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                Log.w(TAG, "NSD registration failed: $errorCode")
+            }
+
+            override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
+                registeredServiceName = null
+            }
+
+            override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) = Unit
+        }
+        registrationListener = listener
+        try {
+            nsdManager.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+        } catch (e: Exception) {
+            Log.w(TAG, "registerService error: ${e.message}")
+        }
+    }
+
+    private fun startDiscovery() {
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(regType: String) {
+                Log.i(TAG, "NSD discovery started")
+            }
+
+            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                if (serviceInfo.serviceName == registeredServiceName) return
+                resolveService(serviceInfo)
+            }
+
+            override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                val peerId = serviceNameToPeerId.remove(serviceInfo.serviceName) ?: return
+                onPeerLost(peerId)
+            }
+
+            override fun onDiscoveryStopped(serviceType: String) = Unit
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                Log.w(TAG, "NSD startDiscovery failed: $errorCode")
+            }
+
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+        }
+        discoveryListener = listener
+        try {
+            nsdManager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
+        } catch (e: Exception) {
+            Log.w(TAG, "discoverServices error: ${e.message}")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolveService(serviceInfo: NsdServiceInfo) {
+        try {
+            nsdManager.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+                override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
+                    Log.w(TAG, "NSD resolve failed for ${info.serviceName}: $errorCode")
+                }
+
+                override fun onServiceResolved(info: NsdServiceInfo) {
+                    if (info.serviceName == registeredServiceName) return
+                    val host = info.host
+                    val ip = if (host is Inet4Address) host.hostAddress else host?.hostAddress
+                    if (ip.isNullOrBlank() || ip == "127.0.0.1") return
+                    val peerId = "$ip:${info.port}"
+                    serviceNameToPeerId[info.serviceName] = peerId
+                    onPeerFound(
+                        DiscoveredPeer(
+                            id = peerId,
+                            name = info.serviceName,
+                            mode = TransportMode.LAN
+                        )
+                    )
+                }
+            })
+        } catch (e: Exception) {
+            Log.w(TAG, "resolveService error: ${e.message}")
+        }
+    }
+
+    fun stop() {
+        discoveryListener?.let {
+            try {
+                nsdManager.stopServiceDiscovery(it)
+            } catch (_: Exception) {
+            }
+        }
+        discoveryListener = null
+
+        registrationListener?.let {
+            try {
+                nsdManager.unregisterService(it)
+            } catch (_: Exception) {
+            }
+        }
+        registrationListener = null
+        registeredServiceName = null
+        serviceNameToPeerId.clear()
+    }
+}
