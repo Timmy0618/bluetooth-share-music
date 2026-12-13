@@ -60,7 +60,6 @@ import androidx.compose.ui.unit.dp
 import com.soundlink.app.BuildConfig
 import com.soundlink.app.model.ConnectionState
 import com.soundlink.app.model.DiscoveredPeer
-import com.soundlink.app.model.QrCodeBitmapGenerator
 import com.soundlink.app.model.SessionUiState
 import com.soundlink.app.model.TransportMode
 import com.soundlink.app.ui.theme.AccentAmber
@@ -74,18 +73,7 @@ import com.soundlink.app.ui.theme.TextMuted
 fun DiscoveryScreen(
     state: SessionUiState,
     hasAllPermissions: Boolean,
-    onRequestPermissions: () -> Unit,
-    onModeChange: (TransportMode) -> Unit,
-    onDeviceNameChange: (String) -> Unit,
-    onStartSearch: () -> Unit,
-    onStopSearch: () -> Unit,
-    onConnectPeer: (String) -> Unit,
-    onCancelConnecting: () -> Unit,
-    onAcceptPending: () -> Unit,
-    onRejectPending: () -> Unit,
-    onPrepareQrHost: (withLocalHotspot: Boolean) -> Unit,
-    onStopLocalHotspot: () -> Unit,
-    onScanQrCode: () -> Unit
+    actions: DiscoveryActions
 ) {
     var targetAddress by rememberSaveable { mutableStateOf("10.0.2.2:45678") }
     var showQrDialog by remember { mutableStateOf(false) }
@@ -178,7 +166,7 @@ fun DiscoveryScreen(
                         )
                     }
                     Spacer(Modifier.width(8.dp))
-                    TextButton(onClick = onRequestPermissions) {
+                    TextButton(onClick = actions::requestPermissions) {
                         Text("授予", color = AccentAmber, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -223,7 +211,7 @@ fun DiscoveryScreen(
                             )
                         }
                     }
-                    TextButton(onClick = onCancelConnecting) {
+                    TextButton(onClick = actions::cancelConnecting) {
                         Text("取消")
                     }
                 }
@@ -266,7 +254,7 @@ fun DiscoveryScreen(
                 ) {
                     Button(
                         onClick = {
-                            onPrepareQrHost(false)
+                            actions.prepareQrHost(false)
                             showQrDialog = true
                         },
                         modifier = Modifier.weight(1f),
@@ -277,7 +265,7 @@ fun DiscoveryScreen(
                         Text("顯示 QR")
                     }
                     Button(
-                        onClick = onScanQrCode,
+                        onClick = actions::scanQrCode,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = AccentMint)
@@ -293,7 +281,7 @@ fun DiscoveryScreen(
         // Device Name
         OutlinedTextField(
             value = state.deviceName,
-            onValueChange = onDeviceNameChange,
+            onValueChange = actions::updateDeviceName,
             label = { Text("本機顯示名稱（自動記憶）") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
@@ -309,21 +297,21 @@ fun DiscoveryScreen(
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 SegmentedButton(
                     selected = state.transportMode == TransportMode.LAN,
-                    onClick = { onModeChange(TransportMode.LAN) },
+                    onClick = { actions.selectMode(TransportMode.LAN) },
                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3)
                 ) {
                     Text("區域網", maxLines = 1)
                 }
                 SegmentedButton(
                     selected = state.transportMode == TransportMode.WIFI_DIRECT,
-                    onClick = { onModeChange(TransportMode.WIFI_DIRECT) },
+                    onClick = { actions.selectMode(TransportMode.WIFI_DIRECT) },
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3)
                 ) {
                     Text("Wi-Fi 直連", maxLines = 1)
                 }
                 SegmentedButton(
                     selected = state.transportMode == TransportMode.NEARBY,
-                    onClick = { onModeChange(TransportMode.NEARBY) },
+                    onClick = { actions.selectMode(TransportMode.NEARBY) },
                     shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3)
                 ) {
                     Text("Nearby", maxLines = 1)
@@ -339,10 +327,10 @@ fun DiscoveryScreen(
                 discoveredPeers = state.discoveredPeers,
                 targetAddress = targetAddress,
                 onTargetAddressChange = { targetAddress = it },
-                onStartListening = onStartSearch,
-                onStopListening = onStopSearch,
-                onConnectPeer = onConnectPeer,
-                onConnectAddress = { onConnectPeer(targetAddress) }
+                onStartListening = actions::startSearch,
+                onStopListening = actions::stopSearch,
+                onConnectPeer = actions::connectPeer,
+                onConnectAddress = { actions.connectPeer(targetAddress) }
             )
             TransportMode.WIFI_DIRECT -> PeerScanSection(
                 title = "原生 Wi-Fi Direct 直連（免外網、免熱點）",
@@ -350,9 +338,9 @@ fun DiscoveryScreen(
                 icon = Icons.Rounded.WifiTethering,
                 isSearching = isSearching,
                 peers = state.discoveredPeers,
-                onStartSearch = onStartSearch,
-                onStopSearch = onStopSearch,
-                onConnectPeer = onConnectPeer
+                onStartSearch = actions::startSearch,
+                onStopSearch = actions::stopSearch,
+                onConnectPeer = actions::connectPeer
             )
             TransportMode.NEARBY -> PeerScanSection(
                 title = "Google Nearby 無網路直連",
@@ -360,9 +348,9 @@ fun DiscoveryScreen(
                 icon = Icons.AutoMirrored.Rounded.BluetoothSearching,
                 isSearching = isSearching,
                 peers = state.discoveredPeers,
-                onStartSearch = onStartSearch,
-                onStopSearch = onStopSearch,
-                onConnectPeer = onConnectPeer
+                onStartSearch = actions::startSearch,
+                onStopSearch = actions::stopSearch,
+                onConnectPeer = actions::connectPeer
             )
         }
     }
@@ -433,7 +421,7 @@ fun DiscoveryScreen(
                         Switch(
                             checked = state.isLocalHotspotActive,
                             onCheckedChange = { enabled ->
-                                if (enabled) onPrepareQrHost(true) else onStopLocalHotspot()
+                                if (enabled) actions.prepareQrHost(true) else actions.stopLocalHotspot()
                             }
                         )
                     }
@@ -450,7 +438,7 @@ fun DiscoveryScreen(
     val pending = (state.connectionState as? ConnectionState.PendingConfirmation)?.pending
     if (pending != null) {
         AlertDialog(
-            onDismissRequest = onRejectPending,
+            onDismissRequest = actions::rejectPending,
             title = { Text("確認裝置配對") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -479,13 +467,13 @@ fun DiscoveryScreen(
                         Text("等待對方確認...", color = AccentCyan)
                     }
                 } else {
-                    Button(onClick = onAcceptPending) {
+                    Button(onClick = actions::acceptPending) {
                         Text("同意連線")
                     }
                 }
             },
             dismissButton = {
-                TextButton(onClick = onRejectPending) {
+                TextButton(onClick = actions::rejectPending) {
                     Text("拒絕")
                 }
             }

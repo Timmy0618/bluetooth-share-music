@@ -9,6 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.PipedInputStream
@@ -16,6 +17,7 @@ import java.io.PipedOutputStream
 import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.abs
@@ -23,9 +25,8 @@ import kotlin.math.log10
 import kotlin.math.sin
 
 /**
- * Automated end-to-end audio quality & continuity tests.
- * Catches byte misalignment (static noise), Nearby 32KB Wi-Fi Direct burst mis-drops (crackling),
- * and ADPCM distortion BEFORE any APK is published by CI/CD.
+ * Automated end-to-end audio quality, sender-gating, prebuffer, and continuity tests.
+ * Exercises the real [AudioStreamSender] and [AudioPlaybackSession] modules directly.
  */
 class AudioStreamQualityTest {
 
@@ -33,7 +34,7 @@ class AudioStreamQualityTest {
     fun nearby32KbBurstsHaveZeroDropsAndBitExact_pcmLossless() {
         val totalFrames = 100 // 1.0 second
         val expectedPcm = generateContinuousStereoSine(totalFrames)
-        val wireBytes = encodeStream(expectedPcm, AudioCodec.PCM_LOSSLESS)
+        val wireBytes = encodeViaRealSender(expectedPcm, AudioCodec.PCM_LOSSLESS)
 
         val (stats, receivedPcm) = runThroughBurstPipe(wireBytes, burstSizeBytes = 32_768)
 
@@ -41,6 +42,7 @@ class AudioStreamQualityTest {
         assertEquals(AudioCodec.PCM_LOSSLESS, stats!!.codec)
         assertEquals("Normal 32KB Nearby bursts must NOT trigger frame drops", 0, stats.framesDropped)
         assertEquals(totalFrames, stats.framesEmitted)
+        assertEquals("Should start playback once after prebuffer", 1, stats.playCount)
         assertTrue("Lossless PCM must be bit-exact", expectedPcm.contentEquals(receivedPcm))
         assertEquals("Expected zero audible clicks", 0, countPhaseClicks(receivedPcm))
     }
@@ -49,9 +51,9 @@ class AudioStreamQualityTest {
     fun nearby32KbBurstsHaveZeroDropsAndCleanAudio_adpcm() {
         val totalFrames = 100 // 1.0 second
         val expectedPcm = generateContinuousStereoSine(totalFrames)
-        val wireBytes = encodeStream(expectedPcm, AudioCodec.ADPCM_LOW_BW)
+        val wireBytes = encodeViaRealSender(expectedPcm, AudioCodec.ADPCM_LOW_BW)
 
-        // Nearby delivers ~16KB-32KB bursts; for ADPCM (48.6 KB/s), 16KB is ~330ms
+        // Nearby delivers ~16KB-32KB bursts; for ADPCM (48.6 KB/s), 12KB is ~250ms
         val (stats, receivedPcm) = runThroughBurstPipe(wireBytes, burstSizeBytes = 12_000)
 
         assertNotNull(stats)
@@ -66,36 +68,91 @@ class AudioStreamQualityTest {
 
     @Test
     fun extremeBacklogCatchupStaysFrameAlignedWithNoStatic() {
-        // Inject 60 frames (600ms) all at once into a 128KB pipe to force catchup drops,
-        // then verify remaining frames stay 100% byte-aligned (zero static noise!).
         val totalFrames = 60
         val expectedPcm = generateContinuousStereoSine(totalFrames)
-        val wireBytes = encodeStream(expectedPcm, AudioCodec.PCM_LOSSLESS)
+        val wireBytes = encodeViaRealSender(expectedPcm, AudioCodec.PCM_LOSSLESS)
 
         val pipeIn = PipedInputStream(wireBytes.size + 1024)
         val pipeOut = PipedOutputStream(pipeIn)
         pipeOut.write(wireBytes)
         pipeOut.close()
 
-        val receiver = AudioStreamReceiver()
-        val receivedFrames = mutableListOf<ByteArray>()
-        val stats = receiver.processStream(pipeIn, isRunning = { true }) { pcm, len ->
-            receivedFrames.add(pcm.copyOf(len))
-        }
+        val sink = RecordingAudioSink()
+        val session = AudioPlaybackSession().apply { setListening(true) }
+        val stats = session.processStream(pipeIn, sink, isRunning = { true })
 
         assertNotNull(stats)
         assertTrue("Expected gentle catchup to drop at least 1 stale frame on 600ms backlog", stats!!.framesDropped > 0)
         assertEquals(totalFrames, stats.framesEmitted + stats.framesDropped)
 
-        // Verify the final emitted frame is still 100% bit-exact (aligned!) with the last input frame
         val lastExpected = expectedPcm.copyOfRange(
             (totalFrames - 1) * AudioConfig.FRAME_BYTES,
             totalFrames * AudioConfig.FRAME_BYTES
         )
         assertTrue(
             "After catchup drops, audio stream must remain 100% byte-aligned (no static!)",
-            lastExpected.contentEquals(receivedFrames.last())
+            lastExpected.contentEquals(sink.frames.last())
         )
+    }
+
+    @Test
+    fun senderSkipsPacketsWhenPeerMutedAndThrottlesMeterTo12_5Hz() {
+        val levelReports = AtomicInteger(0)
+        val sender = AudioStreamSender(onLevel = { levelReports.incrementAndGet() })
+        val out = ByteArrayOutputStream()
+        var frameIdx = 0
+
+        val stats = sender.sendLoop(
+            source = TestToneFrameSource(paceRealtime = false, maxFrames = 16),
+            outputStream = out,
+            codec = AudioCodec.ADPCM_LOW_BW,
+            shouldSendPacket = {
+                // Mute first 8 frames, unmute next 8 frames
+                val send = frameIdx >= 8
+                frameIdx++
+                send
+            }
+        )
+
+        assertEquals(16, stats.framesRead)
+        assertEquals(8, stats.framesSkippedByMute)
+        assertEquals(8, stats.framesSent)
+        assertEquals(
+            AudioConfig.STREAM_HEADER_BYTES + 8 * ImaAdpcmCodec.BLOCK_BYTES,
+            out.size()
+        )
+        // 16 frames -> reported at frame 0, frame 8, plus 1 reset(0f) in finally = 3
+        assertEquals(3, levelReports.get())
+    }
+
+    @Test
+    fun playbackPrebuffersBeforePlayAndFlushesOnMuteToggle() {
+        val totalFrames = 20
+        val pcm = generateContinuousStereoSine(totalFrames)
+        val wireBytes = encodeViaRealSender(pcm, AudioCodec.PCM_LOSSLESS)
+
+        val session = AudioPlaybackSession(prebufferFrames = 4)
+        session.setListening(true)
+
+        var framesSeen = 0
+        val sink = object : RecordingAudioSink() {
+            override fun write(pcm: ByteArray, offset: Int, length: Int) {
+                super.write(pcm, offset, length)
+                framesSeen++
+                if (framesSeen == 6) {
+                    // Mute mid-stream: next frame must pause & flush
+                    session.setListening(false)
+                }
+            }
+        }
+
+        val stats = session.processStream(ByteArrayInputStream(wireBytes), sink)
+        assertNotNull(stats)
+        assertEquals(1, stats!!.playCount)
+        assertEquals(1, stats.pauseFlushCount)
+        assertEquals("Play must occur exactly after 4 prebuffer frames", 4, sink.framesWrittenAtFirstPlay)
+        assertEquals(1, sink.pauseAndFlushCalls)
+        assertTrue(sink.closed)
     }
 
     @Test
@@ -109,8 +166,8 @@ class AudioStreamQualityTest {
         val port = ServerSocket(0).use { it.localPort }
         val connectedLatch = CountDownLatch(2)
         val audioReceivedLatch = CountDownLatch(1)
-        val receivedBytes = ByteArrayOutputStream()
-        val receiverStats = AtomicReference<AudioStreamReceiver.Stats?>()
+        val sink = RecordingAudioSink()
+        val receiverStats = AtomicReference<AudioPlaybackSession.Stats?>()
 
         val serverTransport = LanTcpTransport(port, object : NoOpListener() {
             override fun onConnected(peerId: String, peerName: String, mode: TransportMode) {
@@ -124,10 +181,8 @@ class AudioStreamQualityTest {
 
             override fun onAudioStreamReceived(inputStream: InputStream) {
                 Thread {
-                    val receiver = AudioStreamReceiver()
-                    val stats = receiver.processStream(inputStream, isRunning = { true }) { pcm, len ->
-                        receivedBytes.write(pcm, 0, len)
-                    }
+                    val session = AudioPlaybackSession().apply { setListening(true) }
+                    val stats = session.processStream(inputStream, sink)
                     receiverStats.set(stats)
                     audioReceivedLatch.countDown()
                 }.start()
@@ -142,20 +197,16 @@ class AudioStreamQualityTest {
 
             val totalFrames = 50 // 500ms
             val expectedPcm = generateContinuousStereoSine(totalFrames)
-            val wireBytes = encodeStream(expectedPcm, codec)
-
             val outStream = serverTransport.openAudioSendStream()
             assertNotNull(outStream)
-            // Write stream header + 10ms frames over real TCP socket
-            val wireFrameSize = if (codec == AudioCodec.ADPCM_LOW_BW) ImaAdpcmCodec.BLOCK_BYTES else AudioConfig.FRAME_BYTES
-            outStream!!.write(wireBytes, 0, AudioConfig.STREAM_HEADER_BYTES)
-            var off = AudioConfig.STREAM_HEADER_BYTES
-            while (off < wireBytes.size) {
-                val len = minOf(wireFrameSize, wireBytes.size - off)
-                outStream.write(wireBytes, off, len)
-                off += len
-            }
-            outStream.close()
+
+            // Use the REAL AudioStreamSender over real TCP socket!
+            val sender = AudioStreamSender()
+            sender.sendLoop(
+                source = ByteArrayFrameSource(expectedPcm),
+                outputStream = outStream!!,
+                codec = codec
+            )
 
             assertTrue("Timed out waiting for TCP audio stream ($codec)", audioReceivedLatch.await(5, TimeUnit.SECONDS))
             val stats = receiverStats.get()
@@ -164,7 +215,7 @@ class AudioStreamQualityTest {
             assertEquals("Unexpected frame drops over loopback ($codec)", 0, stats.framesDropped)
             assertEquals(totalFrames, stats.framesEmitted)
 
-            val actualPcm = receivedBytes.toByteArray()
+            val actualPcm = sink.allBytes()
             val clickThreshold = if (codec == AudioCodec.PCM_LOSSLESS) 5000 else 6500
             assertEquals("Clicks detected in TCP loopback ($codec)", 0, countPhaseClicks(actualPcm, clickThreshold))
             if (codec == AudioCodec.PCM_LOSSLESS) {
@@ -182,7 +233,7 @@ class AudioStreamQualityTest {
     private fun runThroughBurstPipe(
         wireBytes: ByteArray,
         burstSizeBytes: Int
-    ): Pair<AudioStreamReceiver.Stats?, ByteArray> {
+    ): Pair<AudioPlaybackSession.Stats?, ByteArray> {
         val pipeIn = PipedInputStream(65_536)
         val pipeOut = PipedOutputStream(pipeIn)
 
@@ -198,13 +249,21 @@ class AudioStreamQualityTest {
             pipeOut.close()
         }.apply { start() }
 
-        val outPcm = ByteArrayOutputStream()
-        val receiver = AudioStreamReceiver()
-        val stats = receiver.processStream(pipeIn, isRunning = { true }) { pcm, len ->
-            outPcm.write(pcm, 0, len)
-        }
+        val sink = RecordingAudioSink()
+        val session = AudioPlaybackSession().apply { setListening(true) }
+        val stats = session.processStream(pipeIn, sink)
         writerThread.join(5000)
-        return stats to outPcm.toByteArray()
+        return stats to sink.allBytes()
+    }
+
+    private fun encodeViaRealSender(pcm: ByteArray, codec: AudioCodec): ByteArray {
+        val out = ByteArrayOutputStream()
+        AudioStreamSender().sendLoop(
+            source = ByteArrayFrameSource(pcm),
+            outputStream = out,
+            codec = codec
+        )
+        return out.toByteArray()
     }
 
     private fun generateContinuousStereoSine(frameCount: Int): ByteArray {
@@ -223,29 +282,6 @@ class AudioStreamQualityTest {
         return pcm
     }
 
-    private fun encodeStream(pcm: ByteArray, codec: AudioCodec): ByteArray {
-        val out = ByteArrayOutputStream()
-        AudioConfig.writeStreamHeader(out, codec)
-        if (codec == AudioCodec.PCM_LOSSLESS) {
-            out.write(pcm)
-        } else {
-            val encoder = ImaAdpcmCodec.Encoder()
-            val block = ByteArray(ImaAdpcmCodec.BLOCK_BYTES)
-            var off = 0
-            while (off + AudioConfig.FRAME_BYTES <= pcm.size) {
-                val frame = pcm.copyOfRange(off, off + AudioConfig.FRAME_BYTES)
-                encoder.encodeBlock(frame, block)
-                out.write(block)
-                off += AudioConfig.FRAME_BYTES
-            }
-        }
-        return out.toByteArray()
-    }
-
-    /**
-     * Detects audible clicks/pops/static by checking sample-to-sample jumps on the continuous 440Hz/660Hz sine wave.
-     * Legal max step for 660Hz @ 48kHz with amp 18000 is ~1555; any jump > 5000 indicates a glitch or misalignment.
-     */
     private fun countPhaseClicks(pcm: ByteArray, threshold: Int = 5000): Int {
         var clicks = 0
         var prevL = readShortLe(pcm, 0)
@@ -283,6 +319,54 @@ class AudioStreamQualityTest {
 
     private fun readShortLe(buf: ByteArray, offset: Int): Int {
         return (buf[offset].toInt() and 0xFF) or (buf[offset + 1].toInt() shl 8)
+    }
+
+    private class ByteArrayFrameSource(private val pcm: ByteArray) : PcmFrameSource {
+        private var offset = 0
+        override fun readFrame(dest: ByteArray, isRunning: () -> Boolean): Boolean {
+            if (!isRunning() || offset + dest.size > pcm.size) return false
+            System.arraycopy(pcm, offset, dest, 0, dest.size)
+            offset += dest.size
+            return true
+        }
+    }
+
+    private open class RecordingAudioSink : AudioSink {
+        val frames = mutableListOf<ByteArray>()
+        var playCalls = 0
+        var framesWrittenAtFirstPlay = -1
+        var pauseAndFlushCalls = 0
+        var lastVolume = 1f
+        var closed = false
+
+        override fun write(pcm: ByteArray, offset: Int, length: Int) {
+            frames.add(pcm.copyOfRange(offset, offset + length))
+        }
+
+        override fun play() {
+            if (playCalls == 0) {
+                framesWrittenAtFirstPlay = frames.size
+            }
+            playCalls++
+        }
+
+        override fun pauseAndFlush() {
+            pauseAndFlushCalls++
+        }
+
+        override fun setVolume(volume: Float) {
+            lastVolume = volume
+        }
+
+        override fun close() {
+            closed = true
+        }
+
+        fun allBytes(): ByteArray {
+            val out = ByteArrayOutputStream()
+            frames.forEach { out.write(it) }
+            return out.toByteArray()
+        }
     }
 
     private open class NoOpListener : TransportListener {

@@ -1,0 +1,212 @@
+package com.soundlink.app.transport
+
+import com.soundlink.app.model.DiscoveredPeer
+import com.soundlink.app.model.PendingConnection
+import com.soundlink.app.model.QrConnectionPayload
+import com.soundlink.app.model.TransportMode
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.InputStream
+import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import javax.net.SocketFactory
+
+class LanConnectivityTransportTest {
+
+    @Test
+    fun nsdStartsOnDiscoveryAndStopsAutomaticallyOnConnect() {
+        val port = ServerSocket(0).use { it.localPort }
+        val connectedLatch = CountDownLatch(2)
+        val serverNsd = FakeNsdPort()
+        val clientNsd = FakeNsdPort()
+
+        val server = LanConnectivityTransport(
+            listenPort = port,
+            listener = object : NoOpListener() {
+                override fun onConnected(peerId: String, peerName: String, mode: TransportMode) {
+                    connectedLatch.countDown()
+                }
+            },
+            nsdPort = serverNsd,
+            hotspotPort = FakeHotspotPort(),
+            localIpProvider = { "127.0.0.1" }
+        )
+        val client = LanConnectivityTransport(
+            listenPort = port + 1,
+            listener = object : NoOpListener() {
+                override fun onConnected(peerId: String, peerName: String, mode: TransportMode) {
+                    connectedLatch.countDown()
+                }
+            },
+            nsdPort = clientNsd,
+            hotspotPort = FakeHotspotPort(),
+            localIpProvider = { "127.0.0.1" }
+        )
+
+        try {
+            server.startDiscoveryAndAdvertising("HostPhone")
+            assertTrue("NSD should start during discovery", serverNsd.running.get())
+
+            Thread.sleep(150)
+            client.connectToPeer("127.0.0.1:$port", "GuestPhone")
+            assertTrue("Failed to connect over loopback", connectedLatch.await(5, TimeUnit.SECONDS))
+
+            assertFalse("Server NSD must stop on connect to save battery", serverNsd.running.get())
+            assertTrue("NSD stop must have been invoked", serverNsd.stopCalls.get() >= 1)
+        } finally {
+            client.disconnect()
+            server.disconnect()
+        }
+    }
+
+    @Test
+    fun qrSmartConnectFallsBackToHotspotWhenLanIsUnreachable() {
+        val hostPort = ServerSocket(0).use { it.localPort }
+        val unreachablePort = ServerSocket(0).use { it.localPort } // closed immediately -> fast ECONNREFUSED
+        val connectedLatch = CountDownLatch(2)
+        val hotspotJoined = AtomicBoolean(false)
+
+        val host = LanConnectivityTransport(
+            listenPort = hostPort,
+            listener = object : NoOpListener() {
+                override fun onConnected(peerId: String, peerName: String, mode: TransportMode) {
+                    connectedLatch.countDown()
+                }
+            },
+            nsdPort = FakeNsdPort(),
+            hotspotPort = FakeHotspotPort(),
+            localIpProvider = { "127.0.0.1" }
+        )
+        val fakeHotspot = FakeHotspotPort(onJoin = { _, _, onConnected, _ ->
+            hotspotJoined.set(true)
+            onConnected(SocketFactory.getDefault())
+        })
+        val guest = LanConnectivityTransport(
+            listenPort = hostPort + 1,
+            listener = object : NoOpListener() {
+                override fun onConnected(peerId: String, peerName: String, mode: TransportMode) {
+                    connectedLatch.countDown()
+                }
+            },
+            nsdPort = FakeNsdPort(),
+            hotspotPort = fakeHotspot,
+            localIpProvider = { "127.0.0.1" },
+            lanFallbackTimeoutMs = 500
+        )
+
+        try {
+            host.startDiscoveryAndAdvertising("HostPhone")
+            Thread.sleep(150)
+
+            // Point lanIp at a closed port? Since QrConnectionPayload uses one port,
+            // give an unreachable loopback host/port by using 127.0.0.1 on hostPort after testing
+            // unreachable IP, or better: point lanIp to closed host "127.0.0.254" on Windows/mac?
+            // On macOS, 127.0.0.2 refuses immediately or times out; let's bind lanIp to "192.0.2.1" (TEST-NET-1) with 250ms timeout!
+            val qrPayload = QrConnectionPayload(
+                name = "HostPhone",
+                lanIp = "192.0.2.1",
+                port = hostPort,
+                hotspotSsid = "SoundLink_TestAP",
+                hotspotPass = "12345678",
+                hotspotIp = "127.0.0.1"
+            )
+            val statuses = mutableListOf<String>()
+            guest.connectViaQrCode(qrPayload, "GuestPhone") { statuses.add(it) }
+
+            assertTrue("QR hotspot fallback failed to connect", connectedLatch.await(5, TimeUnit.SECONDS))
+            assertTrue("Hotspot fallback should have been invoked", hotspotJoined.get())
+            assertTrue("Should report LAN attempt then hotspot switch", statuses.size >= 2)
+        } finally {
+            guest.disconnect()
+            host.disconnect()
+        }
+    }
+
+    @Test
+    fun prepareQrHostWithHotspotEmitsHybridQrPayload() {
+        val fakeHotspot = FakeHotspotPort(onStart = { onStarted, _ ->
+            onStarted("SoundLink_AP", "pass1234")
+        })
+        val transport = LanConnectivityTransport(
+            listenPort = ServerSocket(0).use { it.localPort },
+            listener = NoOpListener(),
+            nsdPort = FakeNsdPort(),
+            hotspotPort = fakeHotspot,
+            localIpProvider = { "192.168.1.50" }
+        )
+
+        val updates = mutableListOf<QrHostInfo>()
+        try {
+            transport.prepareQrHost("PixelHost", withLocalHotspot = true) { info, _ ->
+                updates.add(info)
+            }
+            assertEquals(2, updates.size)
+            assertFalse(updates[0].isLocalHotspotActive)
+            assertTrue(updates[1].isLocalHotspotActive)
+            assertEquals("SoundLink_AP", updates[1].hotspotSsid)
+            assertEquals("pass1234", updates[1].hotspotPassphrase)
+            val parsed = QrConnectionPayload.parse(updates[1].qrPayloadString)
+            assertEquals("192.168.1.50", parsed?.lanIp)
+            assertEquals("SoundLink_AP", parsed?.hotspotSsid)
+        } finally {
+            transport.disconnect()
+        }
+    }
+
+    private class FakeNsdPort : NsdPort {
+        val running = AtomicBoolean(false)
+        val stopCalls = AtomicInteger(0)
+
+        override fun start(
+            deviceName: String,
+            port: Int,
+            onPeerFound: (DiscoveredPeer) -> Unit,
+            onPeerLost: (String) -> Unit
+        ) {
+            running.set(true)
+        }
+
+        override fun stop() {
+            running.set(false)
+            stopCalls.incrementAndGet()
+        }
+    }
+
+    private class FakeHotspotPort(
+        private val onStart: ((String, String) -> Unit, (String) -> Unit) -> Unit = { _, _ -> },
+        private val onJoin: (String, String, (SocketFactory) -> Unit, (String) -> Unit) -> Unit = { _, _, _, _ -> }
+    ) : HotspotPort {
+        override fun startLocalHotspot(onStarted: (String, String) -> Unit, onError: (String) -> Unit) {
+            onStart(onStarted, onError)
+        }
+
+        override fun stopLocalHotspot() = Unit
+
+        override fun joinHotspotWifi(
+            ssid: String,
+            passphrase: String,
+            onConnected: (SocketFactory) -> Unit,
+            onFailed: (String) -> Unit
+        ) {
+            onJoin(ssid, passphrase, onConnected, onFailed)
+        }
+
+        override fun releaseAll() = Unit
+    }
+
+    private open class NoOpListener : TransportListener {
+        override fun onPeerFound(peer: DiscoveredPeer) = Unit
+        override fun onPeerLost(peerId: String) = Unit
+        override fun onConnectionInitiated(pending: PendingConnection) = Unit
+        override fun onConnected(peerId: String, peerName: String, mode: TransportMode) = Unit
+        override fun onDisconnected(reason: String?) = Unit
+        override fun onControlReceived(json: String) = Unit
+        override fun onAudioStreamReceived(inputStream: InputStream) = Unit
+        override fun onError(message: String) = Unit
+    }
+}

@@ -13,23 +13,30 @@ import java.util.concurrent.ConcurrentHashMap
  * Android NSD (mDNS / Bonjour) discovery for automatic zero-typing LAN / Hotspot peer discovery.
  */
 class NsdDiscoveryManager(
-    context: Context,
-    private val onPeerFound: (DiscoveredPeer) -> Unit,
-    private val onPeerLost: (String) -> Unit
-) {
+    context: Context
+) : NsdPort {
     companion object {
         private const val TAG = "NsdDiscoveryManager"
         private const val SERVICE_TYPE = "_soundlink._tcp."
     }
 
     private val nsdManager = context.applicationContext.getSystemService(Context.NSD_SERVICE) as NsdManager
+    private var onPeerFoundCallback: ((DiscoveredPeer) -> Unit)? = null
+    private var onPeerLostCallback: ((String) -> Unit)? = null
     private var registeredServiceName: String? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
     private val serviceNameToPeerId = ConcurrentHashMap<String, String>()
 
-    fun start(deviceName: String, port: Int) {
+    override fun start(
+        deviceName: String,
+        port: Int,
+        onPeerFound: (DiscoveredPeer) -> Unit,
+        onPeerLost: (String) -> Unit
+    ) {
         stop()
+        onPeerFoundCallback = onPeerFound
+        onPeerLostCallback = onPeerLost
         registerService(deviceName, port)
         startDiscovery()
     }
@@ -77,7 +84,7 @@ class NsdDiscoveryManager(
 
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {
                 val peerId = serviceNameToPeerId.remove(serviceInfo.serviceName) ?: return
-                onPeerLost(peerId)
+                onPeerLostCallback?.invoke(peerId)
             }
 
             override fun onDiscoveryStopped(serviceType: String) = Unit
@@ -110,7 +117,7 @@ class NsdDiscoveryManager(
                     if (ip.isNullOrBlank() || ip == "127.0.0.1") return
                     val peerId = "$ip:${info.port}"
                     serviceNameToPeerId[info.serviceName] = peerId
-                    onPeerFound(
+                    onPeerFoundCallback?.invoke(
                         DiscoveredPeer(
                             id = peerId,
                             name = info.serviceName,
@@ -124,7 +131,9 @@ class NsdDiscoveryManager(
         }
     }
 
-    fun stop() {
+    override fun stop() {
+        onPeerFoundCallback = null
+        onPeerLostCallback = null
         discoveryListener?.let {
             try {
                 nsdManager.stopServiceDiscovery(it)

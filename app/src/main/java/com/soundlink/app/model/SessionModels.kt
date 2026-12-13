@@ -1,6 +1,5 @@
 package com.soundlink.app.model
 
-import android.os.Build
 import com.soundlink.app.audio.AudioCodec
 import org.json.JSONObject
 
@@ -52,7 +51,7 @@ data class ShareableApp(
 )
 
 data class SessionUiState(
-    val deviceName: String = defaultDeviceName(),
+    val deviceName: String = DEFAULT_DEVICE_NAME,
     val transportMode: TransportMode = TransportMode.LAN,
     val connectionState: ConnectionState = ConnectionState.Idle,
     val discoveredPeers: List<DiscoveredPeer> = emptyList(),
@@ -73,15 +72,10 @@ data class SessionUiState(
     val isListeningToPeer: Boolean = false,
     val peerVolume: Float = 0.85f,
     val pingMs: Long? = null,
-    val txLevel: Float = 0f,
-    val rxLevel: Float = 0f,
     val statusMessage: String? = null
 ) {
     companion object {
-        fun defaultDeviceName(): String {
-            val model = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android"
-            return model
-        }
+        const val DEFAULT_DEVICE_NAME = "Android"
     }
 }
 

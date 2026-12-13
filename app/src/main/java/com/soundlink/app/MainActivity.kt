@@ -30,14 +30,20 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import com.soundlink.app.audio.AudioCodec
 import com.soundlink.app.model.ConnectionState
 import com.soundlink.app.model.SessionUiState
 import com.soundlink.app.model.ShareableApp
+import com.soundlink.app.model.TransportMode
 import com.soundlink.app.service.AudioShareService
+import com.soundlink.app.ui.DiscoveryActions
 import com.soundlink.app.ui.DiscoveryScreen
+import com.soundlink.app.ui.SessionActions
 import com.soundlink.app.ui.SessionScreen
 import com.soundlink.app.ui.theme.SoundLinkTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -63,7 +69,7 @@ class MainActivity : ComponentActivity() {
         val action = pendingAfterPermissions
         pendingAfterPermissions = null
         if (!hasAllPermissions) {
-            audioService?.onError("部分權限尚未授予，可能無法使用近場連線或音訊擷取")
+            audioService?.controller?.reportStatusMessage("部分權限尚未授予，可能無法使用近場連線或音訊擷取")
         }
         action?.invoke()
     }
@@ -75,14 +81,14 @@ class MainActivity : ComponentActivity() {
         if (result.resultCode == Activity.RESULT_OK && data != null) {
             audioService?.startSharingSystemAudio(result.resultCode, data)
         } else {
-            audioService?.onError("已取消系統音訊擷取授權")
+            audioService?.controller?.reportStatusMessage("已取消系統音訊擷取授權")
         }
     }
 
     private val qrScanLauncher = registerForActivityResult(ScanContract()) { result ->
         val contents = result.contents
         if (!contents.isNullOrBlank()) {
-            audioService?.connectViaQrCode(contents)
+            audioService?.controller?.connectViaQrCode(contents)
         }
     }
 
@@ -102,16 +108,53 @@ class MainActivity : ComponentActivity() {
         setContent {
             SoundLinkTheme {
                 val service = audioService
-                val uiState by (service?.uiState?.collectAsState()
+                val controller = service?.controller
+                val uiState by (controller?.uiState?.collectAsState()
                     ?: remember { mutableStateOf(SessionUiState()) })
-                val installedApps = remember { loadShareableApps() }
+                var installedApps by remember { mutableStateOf<List<ShareableApp>>(emptyList()) }
                 val snackbarHostState = remember { SnackbarHostState() }
+
+                // Load installed launchable apps off the main thread
+                LaunchedEffect(Unit) {
+                    installedApps = withContext(Dispatchers.IO) { loadShareableApps() }
+                }
 
                 LaunchedEffect(uiState.statusMessage) {
                     val msg = uiState.statusMessage
                     if (!msg.isNullOrBlank()) {
                         snackbarHostState.showSnackbar(msg)
-                        service?.clearStatusMessage()
+                        controller?.clearStatusMessage()
+                    }
+                }
+
+                val discoveryActions = remember(controller) {
+                    object : DiscoveryActions {
+                        override fun requestPermissions() = requestAllStartupPermissions()
+                        override fun selectMode(mode: TransportMode) { controller?.setTransportMode(mode) }
+                        override fun updateDeviceName(name: String) { controller?.setDeviceName(name) }
+                        override fun startSearch() { controller?.startSearching() }
+                        override fun stopSearch() { controller?.stopSearching() }
+                        override fun connectPeer(peerId: String) { controller?.connectToPeer(peerId) }
+                        override fun cancelConnecting() { controller?.disconnect() }
+                        override fun acceptPending() { controller?.acceptPendingConnection() }
+                        override fun rejectPending() { controller?.rejectPendingConnection() }
+                        override fun prepareQrHost(withLocalHotspot: Boolean) { controller?.prepareQrHost(withLocalHotspot) }
+                        override fun stopLocalHotspot() { controller?.stopLocalHotspot() }
+                        override fun scanQrCode() = launchQrScanner()
+                    }
+                }
+
+                val sessionActions = remember(controller) {
+                    object : SessionActions {
+                        override fun selectShareApps(apps: List<ShareableApp>) { controller?.setSelectedShareApps(apps) }
+                        override fun selectAudioCodec(codec: AudioCodec) { controller?.setAudioCodec(codec) }
+                        override fun togglePlayLocalWhileSharing(playLocal: Boolean) { controller?.setPlayLocalAudioWhileSharing(playLocal) }
+                        override fun toggleListenPeer(listening: Boolean) { controller?.setListeningToPeer(listening) }
+                        override fun changePeerVolume(volume: Float) { controller?.setPeerVolume(volume) }
+                        override fun startShareSystemAudio() = requestSystemAudioCapture()
+                        override fun startShareTestTone() { controller?.startSharingTestTone() }
+                        override fun stopShareMyAudio() { controller?.stopSharingMyAudio() }
+                        override fun disconnect() { controller?.disconnect() }
                     }
                 }
 
@@ -128,37 +171,18 @@ class MainActivity : ComponentActivity() {
                                 val fallbackZero = remember { MutableStateFlow(0f) }
                                 SessionScreen(
                                     state = uiState,
-                                    txLevelFlow = service?.txLevel ?: fallbackZero,
-                                    rxLevelFlow = service?.rxLevel ?: fallbackZero,
+                                    txLevelFlow = controller?.txLevel ?: fallbackZero,
+                                    rxLevelFlow = controller?.rxLevel ?: fallbackZero,
                                     connected = conn,
                                     installedApps = installedApps,
-                                    onSelectedAppsChange = { service?.setSelectedShareApps(it) },
-                                    onAudioCodecChange = { service?.setAudioCodec(it) },
-                                    onTogglePlayLocalWhileSharing = { service?.setPlayLocalAudioWhileSharing(it) },
-                                    onToggleListenPeer = { service?.setListeningToPeer(it) },
-                                    onPeerVolumeChange = { service?.setPeerVolume(it) },
-                                    onStartShareSystemAudio = { requestSystemAudioCapture() },
-                                    onStartShareTestTone = { service?.startSharingTestTone() },
-                                    onStopShareMyAudio = { service?.stopSharingMyAudio() },
-                                    onDisconnect = { service?.disconnect() }
+                                    actions = sessionActions
                                 )
                             }
                             else -> {
                                 DiscoveryScreen(
                                     state = uiState,
                                     hasAllPermissions = hasAllPermissions,
-                                    onRequestPermissions = { requestAllStartupPermissions() },
-                                    onModeChange = { service?.setTransportMode(it) },
-                                    onDeviceNameChange = { service?.setDeviceName(it) },
-                                    onStartSearch = { service?.startSearching() },
-                                    onStopSearch = { service?.stopSearching() },
-                                    onConnectPeer = { peerId -> service?.connectToPeer(peerId) },
-                                    onCancelConnecting = { service?.disconnect() },
-                                    onAcceptPending = { service?.acceptPendingConnection() },
-                                    onRejectPending = { service?.rejectPendingConnection() },
-                                    onPrepareQrHost = { withHotspot -> service?.prepareQrHost(withHotspot) },
-                                    onStopLocalHotspot = { service?.stopLocalHotspot() },
-                                    onScanQrCode = { launchQrScanner() }
+                                    actions = discoveryActions
                                 )
                             }
                         }

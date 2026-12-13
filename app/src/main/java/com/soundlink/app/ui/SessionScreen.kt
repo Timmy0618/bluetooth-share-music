@@ -78,15 +78,7 @@ fun SessionScreen(
     rxLevelFlow: StateFlow<Float>,
     connected: ConnectionState.Connected,
     installedApps: List<ShareableApp>,
-    onSelectedAppsChange: (List<ShareableApp>) -> Unit,
-    onAudioCodecChange: (AudioCodec) -> Unit,
-    onTogglePlayLocalWhileSharing: (Boolean) -> Unit,
-    onToggleListenPeer: (Boolean) -> Unit,
-    onPeerVolumeChange: (Float) -> Unit,
-    onStartShareSystemAudio: () -> Unit,
-    onStartShareTestTone: () -> Unit,
-    onStopShareMyAudio: () -> Unit,
-    onDisconnect: () -> Unit
+    actions: SessionActions
 ) {
     var showAppPicker by remember { mutableStateOf(false) }
 
@@ -160,7 +152,7 @@ fun SessionScreen(
                     }
                 }
                 OutlinedButton(
-                    onClick = onDisconnect,
+                    onClick = actions::disconnect,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentRose)
                 ) {
                     Icon(
@@ -226,7 +218,7 @@ fun SessionScreen(
                     }
                     Switch(
                         checked = state.isListeningToPeer,
-                        onCheckedChange = onToggleListenPeer
+                        onCheckedChange = actions::toggleListenPeer
                     )
                 }
 
@@ -248,7 +240,7 @@ fun SessionScreen(
                     )
                     Slider(
                         value = state.peerVolume,
-                        onValueChange = onPeerVolumeChange,
+                        onValueChange = actions::changePeerVolume,
                         modifier = Modifier.weight(1f)
                     )
                     Text(
@@ -336,7 +328,7 @@ fun SessionScreen(
                     Spacer(Modifier.width(8.dp))
                     Switch(
                         checked = state.playLocalAudioWhileSharing,
-                        onCheckedChange = onTogglePlayLocalWhileSharing
+                        onCheckedChange = actions::togglePlayLocalWhileSharing
                     )
                 }
 
@@ -351,14 +343,14 @@ fun SessionScreen(
                         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                             SegmentedButton(
                                 selected = state.audioCodec == AudioCodec.PCM_LOSSLESS,
-                                onClick = { onAudioCodecChange(AudioCodec.PCM_LOSSLESS) },
+                                onClick = { actions.selectAudioCodec(AudioCodec.PCM_LOSSLESS) },
                                 shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
                             ) {
                                 Text("無損原音")
                             }
                             SegmentedButton(
                                 selected = state.audioCodec == AudioCodec.ADPCM_LOW_BW,
-                                onClick = { onAudioCodecChange(AudioCodec.ADPCM_LOW_BW) },
+                                onClick = { actions.selectAudioCodec(AudioCodec.ADPCM_LOW_BW) },
                                 shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
                             ) {
                                 Text("極速省頻寬 4:1")
@@ -416,7 +408,7 @@ fun SessionScreen(
                     }
 
                     Button(
-                        onClick = onStartShareSystemAudio,
+                        onClick = actions::startShareSystemAudio,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp)
                     ) {
@@ -432,7 +424,7 @@ fun SessionScreen(
                     }
 
                     OutlinedButton(
-                        onClick = onStartShareTestTone,
+                        onClick = actions::startShareTestTone,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp)
                     ) {
@@ -442,7 +434,7 @@ fun SessionScreen(
                     }
                 } else {
                     Button(
-                        onClick = onStopShareMyAudio,
+                        onClick = actions::stopShareMyAudio,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = AccentRose)
@@ -462,7 +454,7 @@ fun SessionScreen(
             initialSelected = state.selectedShareApps,
             onDismiss = { showAppPicker = false },
             onConfirm = { chosen ->
-                onSelectedAppsChange(chosen)
+                actions.selectShareApps(chosen)
                 showAppPicker = false
             }
         )

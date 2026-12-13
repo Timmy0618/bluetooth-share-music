@@ -2,9 +2,11 @@ package com.soundlink.app.transport
 
 import com.soundlink.app.model.DiscoveredPeer
 import com.soundlink.app.model.PendingConnection
+import com.soundlink.app.model.QrConnectionPayload
 import com.soundlink.app.model.TransportMode
 import java.io.InputStream
 import java.io.OutputStream
+import javax.net.SocketFactory
 
 interface TransportListener {
     fun onPeerFound(peer: DiscoveredPeer)
@@ -28,4 +30,57 @@ interface PeerTransport {
     fun sendControl(json: String)
     fun openAudioSendStream(): OutputStream?
     fun closeAudioSendStream()
+}
+
+data class QrHostInfo(
+    val localIp: String,
+    val qrPayloadString: String,
+    val hotspotSsid: String? = null,
+    val hotspotPassphrase: String? = null,
+    val isLocalHotspotActive: Boolean = false
+)
+
+interface QrConnectable {
+    fun prepareQrHost(
+        deviceName: String,
+        withLocalHotspot: Boolean,
+        onUpdated: (QrHostInfo, statusMessage: String?) -> Unit
+    )
+
+    fun stopLocalHotspot(deviceName: String, onUpdated: (QrHostInfo) -> Unit)
+
+    fun connectViaQrCode(
+        payload: QrConnectionPayload,
+        localDeviceName: String,
+        onStatus: (String) -> Unit
+    )
+}
+
+interface NsdPort {
+    fun start(
+        deviceName: String,
+        port: Int,
+        onPeerFound: (DiscoveredPeer) -> Unit,
+        onPeerLost: (String) -> Unit
+    )
+
+    fun stop()
+}
+
+interface HotspotPort {
+    fun startLocalHotspot(
+        onStarted: (ssid: String, passphrase: String) -> Unit,
+        onError: (String) -> Unit
+    )
+
+    fun stopLocalHotspot()
+
+    fun joinHotspotWifi(
+        ssid: String,
+        passphrase: String,
+        onConnected: (SocketFactory) -> Unit,
+        onFailed: (String) -> Unit
+    )
+
+    fun releaseAll()
 }

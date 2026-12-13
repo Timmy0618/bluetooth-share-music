@@ -12,12 +12,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import javax.net.SocketFactory
 
 /**
  * Manages Android LocalOnlyHotspot (Host side, offline Wi-Fi without cellular data)
  * and WifiNetworkSpecifier (Guest side, auto-joining Host's hotspot after scanning QR code).
  */
-class LocalHotspotHelper(context: Context) {
+class LocalHotspotHelper(context: Context) : HotspotPort {
 
     companion object {
         private const val TAG = "LocalHotspotHelper"
@@ -32,7 +33,7 @@ class LocalHotspotHelper(context: Context) {
     private var activeNetworkCallback: ConnectivityManager.NetworkCallback? = null
 
     @SuppressLint("MissingPermission")
-    fun startLocalHotspot(
+    override fun startLocalHotspot(
         onStarted: (ssid: String, passphrase: String) -> Unit,
         onError: (String) -> Unit
     ) {
@@ -80,7 +81,7 @@ class LocalHotspotHelper(context: Context) {
         }
     }
 
-    fun stopLocalHotspot() {
+    override fun stopLocalHotspot() {
         try {
             hotspotReservation?.close()
         } catch (_: Exception) {
@@ -88,10 +89,10 @@ class LocalHotspotHelper(context: Context) {
         hotspotReservation = null
     }
 
-    fun joinHotspotWifi(
+    override fun joinHotspotWifi(
         ssid: String,
         passphrase: String,
-        onConnected: (Network) -> Unit,
+        onConnected: (SocketFactory) -> Unit,
         onFailed: (String) -> Unit
     ) {
         releaseJoinedNetwork()
@@ -110,7 +111,7 @@ class LocalHotspotHelper(context: Context) {
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
                     Log.i(TAG, "Joined local hotspot Wi-Fi: $ssid")
-                    onConnected(network)
+                    onConnected(network.socketFactory)
                 }
 
                 override fun onUnavailable() {
@@ -134,7 +135,7 @@ class LocalHotspotHelper(context: Context) {
         activeNetworkCallback = null
     }
 
-    fun releaseAll() {
+    override fun releaseAll() {
         stopLocalHotspot()
         releaseJoinedNetwork()
     }

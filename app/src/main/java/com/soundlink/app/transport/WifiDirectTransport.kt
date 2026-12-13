@@ -121,6 +121,9 @@ class WifiDirectTransport(
     @SuppressLint("MissingPermission")
     override fun stopDiscoveryAndAdvertising() {
         p2pManager.stopPeerDiscovery(channel, null)
+        if (!tcpStarted.get()) {
+            unregisterReceiverIfNeeded()
+        }
     }
 
     @SuppressLint("MissingPermission")

@@ -1,6 +1,5 @@
 package com.soundlink.app.audio
 
-import android.media.AudioFormat
 import java.io.InputStream
 import java.io.OutputStream
 import kotlin.math.sqrt
@@ -30,10 +29,6 @@ object AudioConfig {
     private const val MAGIC_0: Byte = 'S'.code.toByte()
     private const val MAGIC_1: Byte = 'L'.code.toByte()
     const val STREAM_HEADER_BYTES = 4
-
-    const val ENCODING = AudioFormat.ENCODING_PCM_16BIT
-    const val CHANNEL_IN_MASK = AudioFormat.CHANNEL_IN_STEREO
-    const val CHANNEL_OUT_MASK = AudioFormat.CHANNEL_OUT_STEREO
 
     fun writeStreamHeader(out: OutputStream, codec: AudioCodec) {
         out.write(byteArrayOf(MAGIC_0, MAGIC_1, codec.headerByte, 0x00))

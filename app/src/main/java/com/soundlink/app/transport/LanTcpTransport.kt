@@ -13,6 +13,7 @@ import java.io.PipedOutputStream
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.SocketFactory
@@ -41,8 +42,21 @@ class LanTcpTransport(
 
     override val mode: TransportMode = TransportMode.LAN
 
-    private val ioExecutor = Executors.newCachedThreadPool()
+    private val executorLock = Any()
+    private var ioExecutor: ExecutorService? = null
     private val writeLock = Any()
+
+    @Volatile
+    private var activeSendStream: OutputStream? = null
+
+    private fun executor(): ExecutorService = synchronized(executorLock) {
+        val current = ioExecutor
+        if (current == null || current.isShutdown) {
+            Executors.newCachedThreadPool().also { ioExecutor = it }
+        } else {
+            current
+        }
+    }
 
     @Volatile
     private var serverSocket: ServerSocket? = null
@@ -63,7 +77,7 @@ class LanTcpTransport(
         localName = deviceName
         if (!isListeningServer.compareAndSet(false, true)) return
 
-        ioExecutor.execute {
+        executor().execute {
             try {
                 val server = ServerSocket()
                 server.reuseAddress = true
@@ -115,7 +129,7 @@ class LanTcpTransport(
         onFailure: ((Exception) -> Unit)? = null
     ) {
         localName = localDeviceName
-        ioExecutor.execute {
+        executor().execute {
             try {
                 val socket = socketFactory?.createSocket() ?: Socket()
                 socket.tcpNoDelay = true
@@ -224,14 +238,14 @@ class LanTcpTransport(
     }
 
     override fun sendControl(json: String) {
-        ioExecutor.execute {
+        executor().execute {
             sendFrame(FRAME_CONTROL, json.toByteArray(Charsets.UTF_8))
         }
     }
 
     override fun openAudioSendStream(): OutputStream? {
         if (activeSocket == null || dataOut == null) return null
-        return object : OutputStream() {
+        val stream = object : OutputStream() {
             private val started = AtomicBoolean(false)
             private val closed = AtomicBoolean(false)
 
@@ -248,18 +262,28 @@ class LanTcpTransport(
             }
 
             override fun close() {
-                if (closed.compareAndSet(false, true) && started.get()) {
-                    ioExecutor.execute {
-                        sendFrame(FRAME_AUDIO_STOP, ByteArray(0))
+                if (closed.compareAndSet(false, true)) {
+                    if (activeSendStream === this) {
+                        activeSendStream = null
+                    }
+                    if (started.get()) {
+                        executor().execute {
+                            sendFrame(FRAME_AUDIO_STOP, ByteArray(0))
+                        }
                     }
                 }
             }
         }
+        activeSendStream = stream
+        return stream
     }
 
     override fun closeAudioSendStream() {
-        ioExecutor.execute {
-            sendFrame(FRAME_AUDIO_STOP, ByteArray(0))
+        val stream = activeSendStream ?: return
+        activeSendStream = null
+        try {
+            stream.close()
+        } catch (_: Exception) {
         }
     }
 
@@ -281,8 +305,13 @@ class LanTcpTransport(
     }
 
     override fun disconnect() {
+        activeSendStream = null
         closeIncomingAudioPipe()
         cleanupActiveSocket()
         stopDiscoveryAndAdvertising()
+        synchronized(executorLock) {
+            ioExecutor?.shutdownNow()
+            ioExecutor = null
+        }
     }
 }
