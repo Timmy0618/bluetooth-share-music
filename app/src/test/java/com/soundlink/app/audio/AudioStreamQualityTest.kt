@@ -234,26 +234,37 @@ class AudioStreamQualityTest {
         wireBytes: ByteArray,
         burstSizeBytes: Int
     ): Pair<AudioPlaybackSession.Stats?, ByteArray> {
-        val pipeIn = PipedInputStream(65_536)
-        val pipeOut = PipedOutputStream(pipeIn)
-
-        val writerThread = Thread {
-            var offset = 0
-            while (offset < wireBytes.size) {
-                val chunk = minOf(burstSizeBytes, wireBytes.size - offset)
-                pipeOut.write(wireBytes, offset, chunk)
-                pipeOut.flush()
-                offset += chunk
-                Thread.sleep(5)
-            }
-            pipeOut.close()
-        }.apply { start() }
-
+        val burstInput = DeterministicBurstInputStream(wireBytes, burstSizeBytes)
         val sink = RecordingAudioSink()
         val session = AudioPlaybackSession().apply { setListening(true) }
-        val stats = session.processStream(pipeIn, sink)
-        writerThread.join(5000)
+        val stats = session.processStream(burstInput, sink)
         return stats to sink.allBytes()
+    }
+
+    /**
+     * Deterministically simulates a transport delivering data in bursts of [burstSizeBytes]
+     * without thread-scheduling races on loaded CI runners.
+     */
+    private class DeterministicBurstInputStream(
+        private val data: ByteArray,
+        private val burstSizeBytes: Int
+    ) : InputStream() {
+        private var pos = 0
+
+        override fun available(): Int = minOf(burstSizeBytes, data.size - pos)
+
+        override fun read(): Int {
+            if (pos >= data.size) return -1
+            return data[pos++].toInt() and 0xFF
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (pos >= data.size) return -1
+            val toRead = minOf(len, burstSizeBytes, data.size - pos)
+            System.arraycopy(data, pos, b, off, toRead)
+            pos += toRead
+            return toRead
+        }
     }
 
     private fun encodeViaRealSender(pcm: ByteArray, codec: AudioCodec): ByteArray {
