@@ -216,8 +216,8 @@ class LanTcpTransport(
 
     override fun openAudioSendStream(): OutputStream? {
         if (activeSocket == null || dataOut == null) return null
-        sendFrame(FRAME_AUDIO_START, ByteArray(0))
         return object : OutputStream() {
+            private val started = AtomicBoolean(false)
             private val closed = AtomicBoolean(false)
 
             override fun write(b: Int) {
@@ -226,19 +226,26 @@ class LanTcpTransport(
 
             override fun write(b: ByteArray, off: Int, len: Int) {
                 if (closed.get() || len <= 0) return
+                if (started.compareAndSet(false, true)) {
+                    sendFrame(FRAME_AUDIO_START, ByteArray(0))
+                }
                 sendFrame(FRAME_AUDIO_CHUNK, b, off, len)
             }
 
             override fun close() {
-                if (closed.compareAndSet(false, true)) {
-                    sendFrame(FRAME_AUDIO_STOP, ByteArray(0))
+                if (closed.compareAndSet(false, true) && started.get()) {
+                    ioExecutor.execute {
+                        sendFrame(FRAME_AUDIO_STOP, ByteArray(0))
+                    }
                 }
             }
         }
     }
 
     override fun closeAudioSendStream() {
-        sendFrame(FRAME_AUDIO_STOP, ByteArray(0))
+        ioExecutor.execute {
+            sendFrame(FRAME_AUDIO_STOP, ByteArray(0))
+        }
     }
 
     private fun closeIncomingAudioPipe() {
