@@ -81,10 +81,15 @@ class NearbyTransport(
                     listener.onConnected(endpointId, name, TransportMode.NEARBY)
                 }
                 ConnectionsStatusCodes.STATUS_CONNECTION_REJECTED -> {
+                    pendingPeerNames.remove(endpointId)
                     listener.onError("對方拒絕了連線請求")
+                    listener.onDisconnected("對方拒絕了連線請求")
                 }
                 else -> {
-                    listener.onError("Nearby 連線失敗 (${result.status.statusCode})")
+                    pendingPeerNames.remove(endpointId)
+                    val codeName = ConnectionsStatusCodes.getStatusCodeString(result.status.statusCode)
+                    listener.onError("Nearby 連線失敗：$codeName (${result.status.statusCode})")
+                    listener.onDisconnected("Nearby 連線失敗：$codeName")
                 }
             }
         }
@@ -141,9 +146,13 @@ class NearbyTransport(
     }
 
     override fun connectToPeer(peerId: String, localDeviceName: String) {
+        // Stop discovery & advertising before requesting connection to avoid BLE/Wi-Fi radio contention
+        stopDiscoveryAndAdvertising()
         client.requestConnection(localDeviceName, peerId, connectionLifecycleCallback)
             .addOnFailureListener { e ->
-                listener.onError("發起連線失敗：${e.localizedMessage}")
+                Log.w(TAG, "requestConnection failed", e)
+                listener.onError("發起連線失敗：${e.localizedMessage ?: "請確認兩台手機皆已開啟藍牙與定位"}")
+                listener.onDisconnected("發起連線失敗")
             }
     }
 

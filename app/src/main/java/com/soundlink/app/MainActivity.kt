@@ -31,7 +31,6 @@ import androidx.core.content.ContextCompat
 import com.soundlink.app.model.ConnectionState
 import com.soundlink.app.model.SessionUiState
 import com.soundlink.app.model.ShareableApp
-import com.soundlink.app.model.TransportMode
 import com.soundlink.app.service.AudioShareService
 import com.soundlink.app.ui.DiscoveryScreen
 import com.soundlink.app.ui.SessionScreen
@@ -40,6 +39,7 @@ import com.soundlink.app.ui.theme.SoundLinkTheme
 class MainActivity : ComponentActivity() {
 
     private var audioService by mutableStateOf<AudioShareService?>(null)
+    private var hasAllPermissions by mutableStateOf(false)
     private var pendingAfterPermissions: (() -> Unit)? = null
 
     private val serviceConnection = object : ServiceConnection {
@@ -55,15 +55,14 @@ class MainActivity : ComponentActivity() {
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { results ->
+    ) { _ ->
+        refreshPermissionState()
         val action = pendingAfterPermissions
         pendingAfterPermissions = null
-        if (results.values.all { it }) {
-            action?.invoke()
-        } else {
-            audioService?.onError("部分權限未授予，可能影響近場探索或音訊擷取")
-            action?.invoke()
+        if (!hasAllPermissions) {
+            audioService?.onError("部分權限尚未授予，可能無法使用近場連線或音訊擷取")
         }
+        action?.invoke()
     }
 
     private val mediaProjectionLauncher = registerForActivityResult(
@@ -83,6 +82,12 @@ class MainActivity : ComponentActivity() {
         val serviceIntent = Intent(this, AudioShareService::class.java)
         startService(serviceIntent)
         bindService(serviceIntent, serviceConnection, Context.BIND_AUTO_CREATE)
+
+        // Request all required runtime permissions immediately on app launch
+        refreshPermissionState()
+        if (!hasAllPermissions) {
+            requestAllStartupPermissions()
+        }
 
         setContent {
             SoundLinkTheme {
@@ -126,21 +131,14 @@ class MainActivity : ComponentActivity() {
                             else -> {
                                 DiscoveryScreen(
                                     state = uiState,
+                                    hasAllPermissions = hasAllPermissions,
+                                    onRequestPermissions = { requestAllStartupPermissions() },
                                     onModeChange = { service?.setTransportMode(it) },
                                     onDeviceNameChange = { service?.setDeviceName(it) },
-                                    onStartSearch = {
-                                        if (uiState.transportMode == TransportMode.NEARBY) {
-                                            ensurePermissions(requiredNearbyPermissions()) {
-                                                service?.startSearching()
-                                            }
-                                        } else {
-                                            ensurePermissions(requiredNotificationPermission()) {
-                                                service?.startSearching()
-                                            }
-                                        }
-                                    },
+                                    onStartSearch = { service?.startSearching() },
                                     onStopSearch = { service?.stopSearching() },
                                     onConnectPeer = { peerId -> service?.connectToPeer(peerId) },
+                                    onCancelConnecting = { service?.disconnect() },
                                     onAcceptPending = { service?.acceptPendingConnection() },
                                     onRejectPending = { service?.rejectPendingConnection() }
                                 )
@@ -152,6 +150,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        refreshPermissionState()
+    }
+
     override fun onDestroy() {
         try {
             unbindService(serviceConnection)
@@ -160,34 +163,39 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun requestSystemAudioCapture() {
-        val perms = buildList {
-            add(Manifest.permission.RECORD_AUDIO)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-        ensurePermissions(perms) {
-            val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            mediaProjectionLauncher.launch(projectionManager.createScreenCaptureIntent())
-        }
+    private fun refreshPermissionState() {
+        hasAllPermissions = missingPermissions(allRequiredPermissions()).isEmpty()
     }
 
-    private fun ensurePermissions(permissions: List<String>, onGranted: () -> Unit) {
-        val missing = permissions.filter {
-            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-        }
+    private fun requestAllStartupPermissions(onDone: (() -> Unit)? = null) {
+        val missing = missingPermissions(allRequiredPermissions())
         if (missing.isEmpty()) {
-            onGranted()
+            hasAllPermissions = true
+            onDone?.invoke()
         } else {
-            pendingAfterPermissions = onGranted
+            pendingAfterPermissions = onDone
             permissionLauncher.launch(missing.toTypedArray())
         }
     }
 
-    private fun requiredNotificationPermission(): List<String> = buildList {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            add(Manifest.permission.POST_NOTIFICATIONS)
+    private fun requestSystemAudioCapture() {
+        val missing = missingPermissions(listOf(Manifest.permission.RECORD_AUDIO))
+        if (missing.isNotEmpty()) {
+            pendingAfterPermissions = { launchMediaProjectionPrompt() }
+            permissionLauncher.launch(missing.toTypedArray())
+        } else {
+            launchMediaProjectionPrompt()
+        }
+    }
+
+    private fun launchMediaProjectionPrompt() {
+        val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        mediaProjectionLauncher.launch(projectionManager.createScreenCaptureIntent())
+    }
+
+    private fun missingPermissions(permissions: List<String>): List<String> {
+        return permissions.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
     }
 
@@ -207,7 +215,10 @@ class MainActivity : ComponentActivity() {
             .sortedBy { it.label.lowercase() }
     }
 
-    private fun requiredNearbyPermissions(): List<String> = buildList {
+    private fun allRequiredPermissions(): List<String> = buildList {
+        add(Manifest.permission.RECORD_AUDIO)
+        add(Manifest.permission.ACCESS_FINE_LOCATION)
+        add(Manifest.permission.ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             add(Manifest.permission.NEARBY_WIFI_DEVICES)
             add(Manifest.permission.POST_NOTIFICATIONS)
@@ -216,8 +227,6 @@ class MainActivity : ComponentActivity() {
             add(Manifest.permission.BLUETOOTH_SCAN)
             add(Manifest.permission.BLUETOOTH_ADVERTISE)
             add(Manifest.permission.BLUETOOTH_CONNECT)
-        } else {
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
         }
     }
 }

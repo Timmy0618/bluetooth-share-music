@@ -42,6 +42,8 @@ class AudioShareService : Service(), TransportListener {
     companion object {
         private const val CHANNEL_ID = "soundlink_session_channel"
         private const val NOTIFICATION_ID = 1001
+        private const val PREFS_NAME = "soundlink_prefs"
+        private const val KEY_DEVICE_NAME = "device_name"
     }
 
     inner class LocalBinder : Binder() {
@@ -65,6 +67,12 @@ class AudioShareService : Service(), TransportListener {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        val savedName = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_DEVICE_NAME, null)
+            ?.takeIf { it.isNotBlank() }
+        if (savedName != null) {
+            _uiState.update { it.copy(deviceName = savedName) }
+        }
         systemAudioCapturer = SystemAudioCapturer(
             onLevel = { level -> _uiState.update { it.copy(txLevel = level) } },
             onError = { msg ->
@@ -105,7 +113,12 @@ class AudioShareService : Service(), TransportListener {
     }
 
     fun setDeviceName(name: String) {
-        _uiState.update { it.copy(deviceName = name.take(24)) }
+        val cleaned = name.take(24)
+        _uiState.update { it.copy(deviceName = cleaned) }
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_DEVICE_NAME, cleaned)
+            .apply()
     }
 
     fun setSelectedShareApps(apps: List<ShareableApp>) {
@@ -152,15 +165,27 @@ class AudioShareService : Service(), TransportListener {
     fun connectToPeer(peerId: String) {
         ensureForeground(includeMediaProjection = false)
         val state = _uiState.value
+        val peerName = state.discoveredPeers.firstOrNull { it.id == peerId }?.name ?: peerId
         val transport = activeTransport ?: createTransport(state.transportMode).also {
             activeTransport = it
         }
-        _uiState.update { it.copy(statusMessage = "正在連線至 $peerId ...") }
+        _uiState.update {
+            it.copy(
+                connectionState = ConnectionState.Connecting(peerId, peerName),
+                statusMessage = "正在連線至 $peerName..."
+            )
+        }
         transport.connectToPeer(peerId, state.deviceName.ifBlank { SessionUiState.defaultDeviceName() })
     }
 
     fun acceptPendingConnection() {
         val pending = (_uiState.value.connectionState as? ConnectionState.PendingConfirmation)?.pending ?: return
+        _uiState.update {
+            it.copy(
+                connectionState = ConnectionState.PendingConfirmation(pending.copy(localAccepted = true)),
+                statusMessage = "已同意配對，等待對方確認..."
+            )
+        }
         activeTransport?.acceptConnection(pending.endpointId)
     }
 

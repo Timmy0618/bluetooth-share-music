@@ -18,11 +18,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BluetoothSearching
+import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -53,6 +54,7 @@ import com.soundlink.app.model.ConnectionState
 import com.soundlink.app.model.DiscoveredPeer
 import com.soundlink.app.model.SessionUiState
 import com.soundlink.app.model.TransportMode
+import com.soundlink.app.ui.theme.AccentAmber
 import com.soundlink.app.ui.theme.AccentCyan
 import com.soundlink.app.ui.theme.AccentMint
 import com.soundlink.app.ui.theme.SurfaceCard
@@ -62,16 +64,20 @@ import com.soundlink.app.ui.theme.TextMuted
 @Composable
 fun DiscoveryScreen(
     state: SessionUiState,
+    hasAllPermissions: Boolean,
+    onRequestPermissions: () -> Unit,
     onModeChange: (TransportMode) -> Unit,
     onDeviceNameChange: (String) -> Unit,
     onStartSearch: () -> Unit,
     onStopSearch: () -> Unit,
     onConnectPeer: (String) -> Unit,
+    onCancelConnecting: () -> Unit,
     onAcceptPending: () -> Unit,
     onRejectPending: () -> Unit
 ) {
     var targetAddress by rememberSaveable { mutableStateOf("10.0.2.2:45678") }
     val isSearching = state.connectionState is ConnectionState.Searching
+    val connectingState = state.connectionState as? ConnectionState.Connecting
 
     Column(
         modifier = Modifier
@@ -113,6 +119,89 @@ fun DiscoveryScreen(
             }
         }
 
+        // Missing permissions warning banner
+        if (!hasAllPermissions) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AccentAmber.copy(alpha = 0.14f)),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Warning,
+                            contentDescription = null,
+                            tint = AccentAmber
+                        )
+                        Text(
+                            text = "尚未授予全部必要權限（藍牙 / 附近裝置 / 定位 / 音訊），可能導致無法連線。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AccentAmber
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = onRequestPermissions) {
+                        Text("授予", color = AccentAmber, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Connecting progress banner
+        if (connectingState != null) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AccentCyan.copy(alpha = 0.14f)),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.5.dp,
+                            color = AccentCyan
+                        )
+                        Column {
+                            Text(
+                                text = "正在連線至 ${connectingState.peerName}...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AccentCyan
+                            )
+                            Text(
+                                text = "等待對方回應配對請求（請確認雙方藍牙與定位皆已開啟）",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextMuted
+                            )
+                        }
+                    }
+                    TextButton(onClick = onCancelConnecting) {
+                        Text("取消")
+                    }
+                }
+            }
+        }
+
         // Device Name
         OutlinedTextField(
             value = state.deviceName,
@@ -136,7 +225,7 @@ fun DiscoveryScreen(
                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                     icon = {
                         Icon(
-                            imageVector = Icons.Rounded.BluetoothSearching,
+                            imageVector = Icons.AutoMirrored.Rounded.BluetoothSearching,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
@@ -205,8 +294,19 @@ fun DiscoveryScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = onAcceptPending) {
-                    Text("同意連線")
+                if (pending.localAccepted) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(end = 8.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text("等待對方確認...", color = AccentCyan)
+                    }
+                } else {
+                    Button(onClick = onAcceptPending) {
+                        Text("同意連線")
+                    }
                 }
             },
             dismissButton = {
@@ -252,7 +352,7 @@ private fun NearbySection(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Icon(Icons.Rounded.BluetoothSearching, contentDescription = null)
+                    Icon(Icons.AutoMirrored.Rounded.BluetoothSearching, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text("開始探索附近裝置")
                 }

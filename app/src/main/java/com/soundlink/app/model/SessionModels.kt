@@ -27,12 +27,14 @@ data class DiscoveredPeer(
 data class PendingConnection(
     val endpointId: String,
     val peerName: String,
-    val authDigits: String
+    val authDigits: String,
+    val localAccepted: Boolean = false
 )
 
 sealed class ConnectionState {
     data object Idle : ConnectionState()
     data object Searching : ConnectionState()
+    data class Connecting(val peerId: String, val peerName: String) : ConnectionState()
     data class PendingConfirmation(val pending: PendingConnection) : ConnectionState()
     data class Connected(
         val peerId: String,
