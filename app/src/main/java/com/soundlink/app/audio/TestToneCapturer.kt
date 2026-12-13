@@ -8,8 +8,7 @@ import kotlin.math.exp
 import kotlin.math.sin
 
 /**
- * Built-in gentle synth arpeggio generator (48kHz stereo 16-bit PCM).
- * Useful for instant testing between two local emulators or verifying audio routing without YouTube.
+ * Built-in gentle synth arpeggio generator (48kHz stereo 16-bit PCM, 10ms frames).
  */
 class TestToneCapturer(
     private val onLevel: (Float) -> Unit
@@ -17,23 +16,26 @@ class TestToneCapturer(
     private val running = AtomicBoolean(false)
     private var thread: Thread? = null
 
-    // Warm Cmaj9 arpeggio frequencies (Hz)
     private val notes = doubleArrayOf(261.63, 329.63, 392.00, 493.88, 587.33, 493.88, 392.00, 329.63)
 
-    fun start(outputStream: OutputStream) {
+    fun start(outputStream: OutputStream, codec: AudioCodec = AudioCodec.PCM_LOSSLESS) {
         stop()
         running.set(true)
 
         thread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-            val samplesPerFrame = AudioConfig.SAMPLE_RATE * AudioConfig.FRAME_MS / 1000
-            val buffer = ByteArray(AudioConfig.FRAME_BYTES)
+            val samplesPerFrame = AudioConfig.SAMPLES_PER_FRAME
+            val pcmBuffer = ByteArray(AudioConfig.FRAME_BYTES)
+            val adpcmEncoder = if (codec == AudioCodec.ADPCM_LOW_BW) ImaAdpcmCodec.Encoder() else null
+            val adpcmBlock = if (codec == AudioCodec.ADPCM_LOW_BW) ByteArray(ImaAdpcmCodec.BLOCK_BYTES) else null
+
             val noteDurationSamples = (AudioConfig.SAMPLE_RATE * 0.45).toInt()
             var globalSampleIndex = 0L
             var nextFrameTimeNs = System.nanoTime()
             val frameDurationNs = AudioConfig.FRAME_MS * 1_000_000L
 
             try {
+                AudioConfig.writeStreamHeader(outputStream, codec)
                 while (running.get()) {
                     var offset = 0
                     for (i in 0 until samplesPerFrame) {
@@ -45,25 +47,28 @@ class TestToneCapturer(
                         val t = globalSampleIndex.toDouble() / AudioConfig.SAMPLE_RATE
                         val fundamental = sin(2.0 * PI * freq * t)
                         val harmonic = 0.25 * sin(2.0 * PI * freq * 2.0 * t)
-                        val pad = 0.15 * sin(2.0 * PI * 130.81 * t) // soft C3 bass pad
+                        val pad = 0.15 * sin(2.0 * PI * 130.81 * t)
 
                         val value = ((fundamental + harmonic) * env * 0.45 + pad * 0.35).coerceIn(-0.95, 0.95)
                         val pcm = (value * 32767.0).toInt().toShort()
 
                         val low = (pcm.toInt() and 0xFF).toByte()
                         val high = ((pcm.toInt() shr 8) and 0xFF).toByte()
-                        // Left channel
-                        buffer[offset++] = low
-                        buffer[offset++] = high
-                        // Right channel
-                        buffer[offset++] = low
-                        buffer[offset++] = high
+                        pcmBuffer[offset++] = low
+                        pcmBuffer[offset++] = high
+                        pcmBuffer[offset++] = low
+                        pcmBuffer[offset++] = high
 
                         globalSampleIndex++
                     }
 
-                    outputStream.write(buffer, 0, buffer.size)
-                    onLevel(AudioConfig.computeRmsLevel(buffer, buffer.size))
+                    if (adpcmEncoder != null && adpcmBlock != null) {
+                        adpcmEncoder.encodeBlock(pcmBuffer, adpcmBlock)
+                        outputStream.write(adpcmBlock, 0, adpcmBlock.size)
+                    } else {
+                        outputStream.write(pcmBuffer, 0, pcmBuffer.size)
+                    }
+                    onLevel(AudioConfig.computeRmsLevel(pcmBuffer, pcmBuffer.size))
 
                     nextFrameTimeNs += frameDurationNs
                     val sleepNs = nextFrameTimeNs - System.nanoTime()

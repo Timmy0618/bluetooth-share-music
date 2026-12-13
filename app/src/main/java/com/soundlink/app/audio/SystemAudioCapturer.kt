@@ -28,7 +28,8 @@ class SystemAudioCapturer(
     fun start(
         projection: MediaProjection,
         outputStream: OutputStream,
-        targetUids: Set<Int> = emptySet()
+        targetUids: Set<Int> = emptySet(),
+        codec: AudioCodec = AudioCodec.PCM_LOSSLESS
     ) {
         stop()
         mediaProjection = projection
@@ -43,7 +44,6 @@ class SystemAudioCapturer(
         if (filteredTargetUids.isNotEmpty()) {
             filteredTargetUids.forEach { uid -> configBuilder.addMatchingUid(uid) }
         } else {
-            // Prevent audio feedback loop when both devices share & listen simultaneously
             configBuilder.excludeUid(myUid)
         }
 
@@ -55,16 +55,17 @@ class SystemAudioCapturer(
             .setChannelMask(AudioConfig.CHANNEL_IN_MASK)
             .build()
 
+        // Use 1x hardware minimum buffer for lowest possible capture latency
         val minBuf = AudioRecord.getMinBufferSize(
             AudioConfig.SAMPLE_RATE,
             AudioConfig.CHANNEL_IN_MASK,
             AudioConfig.ENCODING
-        ).coerceAtLeast(AudioConfig.FRAME_BYTES * 2)
+        ).coerceAtLeast(AudioConfig.FRAME_BYTES)
 
         val record = try {
             AudioRecord.Builder()
                 .setAudioFormat(audioFormat)
-                .setBufferSizeInBytes(minBuf * 2)
+                .setBufferSizeInBytes(minBuf)
                 .setAudioPlaybackCaptureConfig(captureConfig)
                 .build()
         } catch (e: Exception) {
@@ -87,17 +88,32 @@ class SystemAudioCapturer(
 
         captureThread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-            val buffer = ByteArray(AudioConfig.FRAME_BYTES)
+            val pcmBuffer = ByteArray(AudioConfig.FRAME_BYTES)
+            val adpcmEncoder = if (codec == AudioCodec.ADPCM_LOW_BW) ImaAdpcmCodec.Encoder() else null
+            val adpcmBlock = if (codec == AudioCodec.ADPCM_LOW_BW) ByteArray(ImaAdpcmCodec.BLOCK_BYTES) else null
+
             try {
+                AudioConfig.writeStreamHeader(outputStream, codec)
                 while (running.get()) {
-                    val read = record.read(buffer, 0, buffer.size)
-                    if (read > 0) {
-                        outputStream.write(buffer, 0, read)
-                        onLevel(AudioConfig.computeRmsLevel(buffer, read))
-                    } else if (read < 0) {
-                        Log.w(TAG, "AudioRecord read error: $read")
-                        break
+                    var offset = 0
+                    while (offset < pcmBuffer.size && running.get()) {
+                        val read = record.read(pcmBuffer, offset, pcmBuffer.size - offset)
+                        if (read > 0) {
+                            offset += read
+                        } else if (read < 0) {
+                            Log.w(TAG, "AudioRecord read error: $read")
+                            break
+                        }
                     }
+                    if (offset < pcmBuffer.size) break
+
+                    if (adpcmEncoder != null && adpcmBlock != null) {
+                        adpcmEncoder.encodeBlock(pcmBuffer, adpcmBlock)
+                        outputStream.write(adpcmBlock, 0, adpcmBlock.size)
+                    } else {
+                        outputStream.write(pcmBuffer, 0, pcmBuffer.size)
+                    }
+                    onLevel(AudioConfig.computeRmsLevel(pcmBuffer, pcmBuffer.size))
                 }
             } catch (e: Exception) {
                 if (running.get()) {

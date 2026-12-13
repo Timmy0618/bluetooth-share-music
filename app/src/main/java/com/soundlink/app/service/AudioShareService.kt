@@ -16,6 +16,7 @@ import android.os.IBinder
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.soundlink.app.MainActivity
+import com.soundlink.app.audio.AudioCodec
 import com.soundlink.app.audio.RemoteAudioPlayer
 import com.soundlink.app.audio.SystemAudioCapturer
 import com.soundlink.app.audio.TestToneCapturer
@@ -144,6 +145,10 @@ class AudioShareService : Service(), TransportListener {
         }
     }
 
+    fun setAudioCodec(codec: AudioCodec) {
+        _uiState.update { it.copy(audioCodec = codec) }
+    }
+
     fun startSearching() {
         stopSearching()
         ensureForeground(includeMediaProjection = false)
@@ -249,7 +254,7 @@ class AudioShareService : Service(), TransportListener {
             selectedApps.joinToString("、") { it.label }
         }
 
-        systemAudioCapturer.start(projection, outStream, targetUids)
+        systemAudioCapturer.start(projection, outStream, targetUids, _uiState.value.audioCodec)
         applyLocalSpeakerMute(!_uiState.value.playLocalAudioWhileSharing)
         activeTransport?.sendControl(
             ControlCommand.ShareState(
@@ -282,7 +287,7 @@ class AudioShareService : Service(), TransportListener {
             return
         }
 
-        testToneCapturer.start(outStream)
+        testToneCapturer.start(outStream, _uiState.value.audioCodec)
         activeTransport?.sendControl(
             ControlCommand.ShareState(sharing = true, source = AudioSourceType.TEST_TONE).toJson()
         )

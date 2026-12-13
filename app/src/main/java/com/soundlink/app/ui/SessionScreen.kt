@@ -38,6 +38,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -53,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.soundlink.app.audio.AudioCodec
 import com.soundlink.app.model.ConnectionState
 import com.soundlink.app.model.SessionUiState
 import com.soundlink.app.model.ShareableApp
@@ -71,6 +75,7 @@ fun SessionScreen(
     connected: ConnectionState.Connected,
     installedApps: List<ShareableApp>,
     onSelectedAppsChange: (List<ShareableApp>) -> Unit,
+    onAudioCodecChange: (AudioCodec) -> Unit,
     onTogglePlayLocalWhileSharing: (Boolean) -> Unit,
     onToggleListenPeer: (Boolean) -> Unit,
     onPeerVolumeChange: (Float) -> Unit,
@@ -332,6 +337,31 @@ fun SessionScreen(
                 }
 
                 if (!state.isSharingMyAudio) {
+                    // Audio quality / bandwidth mode selector
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "傳輸音質模式（已啟用 10ms 超低延遲與自動追趕）",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextMuted
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            SegmentedButton(
+                                selected = state.audioCodec == AudioCodec.PCM_LOSSLESS,
+                                onClick = { onAudioCodecChange(AudioCodec.PCM_LOSSLESS) },
+                                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                            ) {
+                                Text("無損原音")
+                            }
+                            SegmentedButton(
+                                selected = state.audioCodec == AudioCodec.ADPCM_LOW_BW,
+                                onClick = { onAudioCodecChange(AudioCodec.ADPCM_LOW_BW) },
+                                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                            ) {
+                                Text("極速省頻寬 4:1")
+                            }
+                        }
+                    }
+
                     // Per-app selection row
                     Row(
                         modifier = Modifier

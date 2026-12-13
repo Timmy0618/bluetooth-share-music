@@ -1,6 +1,7 @@
 package com.soundlink.app.model
 
 import android.os.Build
+import com.soundlink.app.audio.AudioCodec
 import org.json.JSONObject
 
 enum class TransportMode {
@@ -59,6 +60,7 @@ data class SessionUiState(
     val selectedShareApps: List<ShareableApp> = emptyList(),
     val isSharingMyAudio: Boolean = false,
     val playLocalAudioWhileSharing: Boolean = true,
+    val audioCodec: AudioCodec = AudioCodec.PCM_LOSSLESS,
     val myAudioSource: AudioSourceType = AudioSourceType.SYSTEM_AUDIO,
     val isPeerSharingAudio: Boolean = false,
     val peerAudioSource: AudioSourceType = AudioSourceType.SYSTEM_AUDIO,

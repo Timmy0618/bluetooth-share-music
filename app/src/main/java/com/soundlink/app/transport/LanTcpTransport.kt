@@ -35,7 +35,7 @@ class LanTcpTransport(
         private const val FRAME_AUDIO_CHUNK: Byte = 0x04
         private const val FRAME_AUDIO_STOP: Byte = 0x05
 
-        private const val PIPE_BUFFER_SIZE = 65536
+        private const val PIPE_BUFFER_SIZE = 16384
     }
 
     override val mode: TransportMode = TransportMode.LAN
@@ -129,8 +129,8 @@ class LanTcpTransport(
         try {
             socket.tcpNoDelay = true
             activeSocket = socket
-            val outStream = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 32768))
-            val inStream = DataInputStream(BufferedInputStream(socket.getInputStream(), 32768))
+            val outStream = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 8192))
+            val inStream = DataInputStream(BufferedInputStream(socket.getInputStream(), 8192))
             dataOut = outStream
 
             // Send HELLO with our device name
