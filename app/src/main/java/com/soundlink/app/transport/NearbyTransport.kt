@@ -1,0 +1,196 @@
+package com.soundlink.app.transport
+
+import android.content.Context
+import android.util.Log
+import com.google.android.gms.nearby.Nearby
+import com.google.android.gms.nearby.connection.AdvertisingOptions
+import com.google.android.gms.nearby.connection.ConnectionInfo
+import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback
+import com.google.android.gms.nearby.connection.ConnectionResolution
+import com.google.android.gms.nearby.connection.ConnectionsClient
+import com.google.android.gms.nearby.connection.ConnectionsStatusCodes
+import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo
+import com.google.android.gms.nearby.connection.DiscoveryOptions
+import com.google.android.gms.nearby.connection.EndpointDiscoveryCallback
+import com.google.android.gms.nearby.connection.Payload
+import com.google.android.gms.nearby.connection.PayloadCallback
+import com.google.android.gms.nearby.connection.PayloadTransferUpdate
+import com.google.android.gms.nearby.connection.Strategy
+import com.soundlink.app.model.DiscoveredPeer
+import com.soundlink.app.model.PendingConnection
+import com.soundlink.app.model.TransportMode
+import java.io.OutputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
+
+class NearbyTransport(
+    context: Context,
+    private val listener: TransportListener
+) : PeerTransport {
+
+    companion object {
+        private const val TAG = "NearbyTransport"
+        private const val SERVICE_ID = "com.soundlink.app.NEARBY_AUDIO_V1"
+        private const val PIPE_BUFFER_SIZE = 65536
+    }
+
+    override val mode: TransportMode = TransportMode.NEARBY
+
+    private val client: ConnectionsClient = Nearby.getConnectionsClient(context.applicationContext)
+    private var connectedEndpointId: String? = null
+    private var pendingPeerNames = mutableMapOf<String, String>()
+    private var audioSendOutputStream: PipedOutputStream? = null
+
+    private val payloadCallback = object : PayloadCallback() {
+        override fun onPayloadReceived(endpointId: String, payload: Payload) {
+            when (payload.type) {
+                Payload.Type.BYTES -> {
+                    val bytes = payload.asBytes() ?: return
+                    listener.onControlReceived(String(bytes, Charsets.UTF_8))
+                }
+                Payload.Type.STREAM -> {
+                    val stream = payload.asStream()?.asInputStream() ?: return
+                    listener.onAudioStreamReceived(stream)
+                }
+            }
+        }
+
+        override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) {
+            // Stream payloads continuously transfer until closed by sender.
+        }
+    }
+
+    private val connectionLifecycleCallback = object : ConnectionLifecycleCallback() {
+        override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
+            pendingPeerNames[endpointId] = info.endpointName
+            listener.onConnectionInitiated(
+                PendingConnection(
+                    endpointId = endpointId,
+                    peerName = info.endpointName,
+                    authDigits = info.authenticationDigits
+                )
+            )
+        }
+
+        override fun onConnectionResult(endpointId: String, result: ConnectionResolution) {
+            when (result.status.statusCode) {
+                ConnectionsStatusCodes.STATUS_OK -> {
+                    connectedEndpointId = endpointId
+                    stopDiscoveryAndAdvertising()
+                    val name = pendingPeerNames[endpointId] ?: "Nearby 裝置"
+                    listener.onConnected(endpointId, name, TransportMode.NEARBY)
+                }
+                ConnectionsStatusCodes.STATUS_CONNECTION_REJECTED -> {
+                    listener.onError("對方拒絕了連線請求")
+                }
+                else -> {
+                    listener.onError("Nearby 連線失敗 (${result.status.statusCode})")
+                }
+            }
+        }
+
+        override fun onDisconnected(endpointId: String) {
+            if (connectedEndpointId == endpointId) {
+                closeAudioSendStream()
+                connectedEndpointId = null
+                listener.onDisconnected("Nearby 連線已中斷")
+            }
+        }
+    }
+
+    private val endpointDiscoveryCallback = object : EndpointDiscoveryCallback() {
+        override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
+            listener.onPeerFound(
+                DiscoveredPeer(
+                    id = endpointId,
+                    name = info.endpointName,
+                    mode = TransportMode.NEARBY
+                )
+            )
+        }
+
+        override fun onEndpointLost(endpointId: String) {
+            listener.onPeerLost(endpointId)
+        }
+    }
+
+    override fun startDiscoveryAndAdvertising(deviceName: String) {
+        val advOptions = AdvertisingOptions.Builder()
+            .setStrategy(Strategy.P2P_POINT_TO_POINT)
+            .build()
+        val discOptions = DiscoveryOptions.Builder()
+            .setStrategy(Strategy.P2P_POINT_TO_POINT)
+            .build()
+
+        client.startAdvertising(deviceName, SERVICE_ID, connectionLifecycleCallback, advOptions)
+            .addOnFailureListener { e ->
+                Log.w(TAG, "startAdvertising failed", e)
+                listener.onError("無法啟動近場廣播：${e.localizedMessage ?: "模擬器不支援 Nearby"}")
+            }
+
+        client.startDiscovery(SERVICE_ID, endpointDiscoveryCallback, discOptions)
+            .addOnFailureListener { e ->
+                Log.w(TAG, "startDiscovery failed", e)
+                listener.onError("無法啟動近場掃描：${e.localizedMessage ?: "請改用區域網模式測試"}")
+            }
+    }
+
+    override fun stopDiscoveryAndAdvertising() {
+        client.stopAdvertising()
+        client.stopDiscovery()
+    }
+
+    override fun connectToPeer(peerId: String, localDeviceName: String) {
+        client.requestConnection(localDeviceName, peerId, connectionLifecycleCallback)
+            .addOnFailureListener { e ->
+                listener.onError("發起連線失敗：${e.localizedMessage}")
+            }
+    }
+
+    override fun acceptConnection(endpointId: String) {
+        client.acceptConnection(endpointId, payloadCallback)
+            .addOnFailureListener { e ->
+                listener.onError("接受連線失敗：${e.localizedMessage}")
+            }
+    }
+
+    override fun rejectConnection(endpointId: String) {
+        client.rejectConnection(endpointId)
+    }
+
+    override fun disconnect() {
+        closeAudioSendStream()
+        connectedEndpointId?.let { client.disconnectFromEndpoint(it) }
+        connectedEndpointId = null
+        stopDiscoveryAndAdvertising()
+    }
+
+    override fun sendControl(json: String) {
+        val endpoint = connectedEndpointId ?: return
+        val payload = Payload.fromBytes(json.toByteArray(Charsets.UTF_8))
+        client.sendPayload(endpoint, payload)
+    }
+
+    override fun openAudioSendStream(): OutputStream? {
+        val endpoint = connectedEndpointId ?: return null
+        closeAudioSendStream()
+        return try {
+            val pipedIn = PipedInputStream(PIPE_BUFFER_SIZE)
+            val pipedOut = PipedOutputStream(pipedIn)
+            audioSendOutputStream = pipedOut
+            client.sendPayload(endpoint, Payload.fromStream(pipedIn))
+            pipedOut
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to open Nearby audio stream", e)
+            null
+        }
+    }
+
+    override fun closeAudioSendStream() {
+        try {
+            audioSendOutputStream?.close()
+        } catch (_: Exception) {
+        }
+        audioSendOutputStream = null
+    }
+}

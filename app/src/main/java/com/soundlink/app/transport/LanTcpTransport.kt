@@ -1,0 +1,266 @@
+package com.soundlink.app.transport
+
+import android.util.Log
+import com.soundlink.app.model.TransportMode
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Framed TCP transport for same Wi-Fi LAN and local dual-emulator testing (via adb forward + 10.0.2.2).
+ * Wire format: [1 byte type][4 bytes length][payload bytes]
+ */
+class LanTcpTransport(
+    private val listenPort: Int = DEFAULT_PORT,
+    private val listener: TransportListener
+) : PeerTransport {
+
+    companion object {
+        private const val TAG = "LanTcpTransport"
+        const val DEFAULT_PORT = 45678
+
+        private const val FRAME_HELLO: Byte = 0x01
+        private const val FRAME_CONTROL: Byte = 0x02
+        private const val FRAME_AUDIO_START: Byte = 0x03
+        private const val FRAME_AUDIO_CHUNK: Byte = 0x04
+        private const val FRAME_AUDIO_STOP: Byte = 0x05
+
+        private const val PIPE_BUFFER_SIZE = 65536
+    }
+
+    override val mode: TransportMode = TransportMode.LAN
+
+    private val ioExecutor = Executors.newCachedThreadPool()
+    private val writeLock = Any()
+
+    @Volatile
+    private var serverSocket: ServerSocket? = null
+
+    @Volatile
+    private var activeSocket: Socket? = null
+
+    @Volatile
+    private var dataOut: DataOutputStream? = null
+
+    @Volatile
+    private var incomingAudioPipeOut: PipedOutputStream? = null
+
+    private val isListeningServer = AtomicBoolean(false)
+    private var localName: String = "Android"
+
+    override fun startDiscoveryAndAdvertising(deviceName: String) {
+        localName = deviceName
+        if (!isListeningServer.compareAndSet(false, true)) return
+
+        ioExecutor.execute {
+            try {
+                val server = ServerSocket()
+                server.reuseAddress = true
+                server.bind(InetSocketAddress(listenPort))
+                serverSocket = server
+                Log.i(TAG, "LAN server listening on port $listenPort")
+
+                while (isListeningServer.get() && !server.isClosed) {
+                    val client = server.accept()
+                    if (activeSocket != null) {
+                        client.close()
+                        continue
+                    }
+                    attachSocket(client, localName)
+                }
+            } catch (e: IOException) {
+                if (isListeningServer.get()) {
+                    Log.e(TAG, "LAN server error", e)
+                    listener.onError("無法開啟區域網監聽埠 $listenPort：${e.localizedMessage}")
+                }
+            } finally {
+                isListeningServer.set(false)
+            }
+        }
+    }
+
+    override fun stopDiscoveryAndAdvertising() {
+        isListeningServer.set(false)
+        try {
+            serverSocket?.close()
+        } catch (_: Exception) {
+        }
+        serverSocket = null
+    }
+
+    override fun connectToPeer(peerId: String, localDeviceName: String) {
+        localName = localDeviceName
+        val parts = peerId.trim().split(":")
+        val host = parts[0]
+        val port = parts.getOrNull(1)?.toIntOrNull() ?: listenPort
+
+        ioExecutor.execute {
+            try {
+                val socket = Socket()
+                socket.tcpNoDelay = true
+                socket.connect(InetSocketAddress(host, port), 5000)
+                attachSocket(socket, localDeviceName)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to connect to $host:$port", e)
+                listener.onError("連線至 $host:$port 失敗：${e.localizedMessage}")
+            }
+        }
+    }
+
+    override fun acceptConnection(endpointId: String) {
+        // LAN direct socket connects immediately upon handshake.
+    }
+
+    override fun rejectConnection(endpointId: String) {
+        disconnect()
+    }
+
+    private fun attachSocket(socket: Socket, myName: String) {
+        try {
+            socket.tcpNoDelay = true
+            activeSocket = socket
+            val outStream = DataOutputStream(BufferedOutputStream(socket.getOutputStream(), 32768))
+            val inStream = DataInputStream(BufferedInputStream(socket.getInputStream(), 32768))
+            dataOut = outStream
+
+            // Send HELLO with our device name
+            sendFrame(FRAME_HELLO, myName.toByteArray(Charsets.UTF_8))
+
+            val remoteAddr = socket.inetAddress?.hostAddress ?: "LAN"
+            var connectedNotified = false
+
+            while (!socket.isClosed) {
+                val frameType = inStream.readByte()
+                val length = inStream.readInt()
+                if (length < 0 || length > 2_000_000) {
+                    throw IOException("Invalid frame length: $length")
+                }
+                val payload = ByteArray(length)
+                if (length > 0) {
+                    inStream.readFully(payload)
+                }
+
+                when (frameType) {
+                    FRAME_HELLO -> {
+                        val peerName = String(payload, Charsets.UTF_8).ifBlank { remoteAddr }
+                        if (!connectedNotified) {
+                            connectedNotified = true
+                            listener.onConnected(remoteAddr, peerName, TransportMode.LAN)
+                        }
+                    }
+                    FRAME_CONTROL -> {
+                        listener.onControlReceived(String(payload, Charsets.UTF_8))
+                    }
+                    FRAME_AUDIO_START -> {
+                        closeIncomingAudioPipe()
+                        val pipeIn = PipedInputStream(PIPE_BUFFER_SIZE)
+                        val pipeOut = PipedOutputStream(pipeIn)
+                        incomingAudioPipeOut = pipeOut
+                        listener.onAudioStreamReceived(pipeIn)
+                    }
+                    FRAME_AUDIO_CHUNK -> {
+                        try {
+                            incomingAudioPipeOut?.write(payload)
+                        } catch (_: IOException) {
+                            closeIncomingAudioPipe()
+                        }
+                    }
+                    FRAME_AUDIO_STOP -> {
+                        closeIncomingAudioPipe()
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.i(TAG, "LAN socket closed: ${e.message}")
+        } finally {
+            closeIncomingAudioPipe()
+            val wasConnected = activeSocket != null
+            cleanupActiveSocket()
+            if (wasConnected) {
+                listener.onDisconnected("區域網連線已中斷")
+            }
+        }
+    }
+
+    private fun sendFrame(type: Byte, data: ByteArray, offset: Int = 0, length: Int = data.size) {
+        synchronized(writeLock) {
+            val out = dataOut ?: return
+            try {
+                out.writeByte(type.toInt())
+                out.writeInt(length)
+                if (length > 0) {
+                    out.write(data, offset, length)
+                }
+                out.flush()
+            } catch (e: IOException) {
+                Log.w(TAG, "sendFrame failed: ${e.message}")
+            }
+        }
+    }
+
+    override fun sendControl(json: String) {
+        ioExecutor.execute {
+            sendFrame(FRAME_CONTROL, json.toByteArray(Charsets.UTF_8))
+        }
+    }
+
+    override fun openAudioSendStream(): OutputStream? {
+        if (activeSocket == null || dataOut == null) return null
+        sendFrame(FRAME_AUDIO_START, ByteArray(0))
+        return object : OutputStream() {
+            private val closed = AtomicBoolean(false)
+
+            override fun write(b: Int) {
+                write(byteArrayOf(b.toByte()), 0, 1)
+            }
+
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                if (closed.get() || len <= 0) return
+                sendFrame(FRAME_AUDIO_CHUNK, b, off, len)
+            }
+
+            override fun close() {
+                if (closed.compareAndSet(false, true)) {
+                    sendFrame(FRAME_AUDIO_STOP, ByteArray(0))
+                }
+            }
+        }
+    }
+
+    override fun closeAudioSendStream() {
+        sendFrame(FRAME_AUDIO_STOP, ByteArray(0))
+    }
+
+    private fun closeIncomingAudioPipe() {
+        try {
+            incomingAudioPipeOut?.close()
+        } catch (_: Exception) {
+        }
+        incomingAudioPipeOut = null
+    }
+
+    private fun cleanupActiveSocket() {
+        try {
+            activeSocket?.close()
+        } catch (_: Exception) {
+        }
+        activeSocket = null
+        dataOut = null
+    }
+
+    override fun disconnect() {
+        closeIncomingAudioPipe()
+        cleanupActiveSocket()
+        stopDiscoveryAndAdvertising()
+    }
+}
