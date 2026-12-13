@@ -37,6 +37,7 @@ import com.soundlink.app.service.AudioShareService
 import com.soundlink.app.ui.DiscoveryScreen
 import com.soundlink.app.ui.SessionScreen
 import com.soundlink.app.ui.theme.SoundLinkTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
 
@@ -124,8 +125,11 @@ class MainActivity : ComponentActivity() {
                     ) {
                         when (val conn = uiState.connectionState) {
                             is ConnectionState.Connected -> {
+                                val fallbackZero = remember { MutableStateFlow(0f) }
                                 SessionScreen(
                                     state = uiState,
+                                    txLevelFlow = service?.txLevel ?: fallbackZero,
+                                    rxLevelFlow = service?.rxLevel ?: fallbackZero,
                                     connected = conn,
                                     installedApps = installedApps,
                                     onSelectedAppsChange = { service?.setSelectedShareApps(it) },

@@ -67,6 +67,16 @@ class AudioShareService : Service(), TransportListener {
     )
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
 
+    // Separate high-frequency meter flows so SessionScreen never recomposes on meter ticks
+    private val _txLevel = MutableStateFlow(0f)
+    val txLevel: StateFlow<Float> = _txLevel.asStateFlow()
+
+    private val _rxLevel = MutableStateFlow(0f)
+    val rxLevel: StateFlow<Float> = _rxLevel.asStateFlow()
+
+    @Volatile
+    private var isPeerListening = false
+
     private var activeTransport: PeerTransport? = null
     private lateinit var nsdDiscoveryManager: NsdDiscoveryManager
     private lateinit var localHotspotHelper: LocalHotspotHelper
@@ -96,17 +106,17 @@ class AudioShareService : Service(), TransportListener {
         )
         localHotspotHelper = LocalHotspotHelper(this)
         systemAudioCapturer = SystemAudioCapturer(
-            onLevel = { level -> _uiState.update { it.copy(txLevel = level) } },
+            onLevel = { level -> _txLevel.value = level },
             onError = { msg ->
                 stopSharingMyAudio()
                 _uiState.update { it.copy(statusMessage = msg) }
             }
         )
         testToneCapturer = TestToneCapturer(
-            onLevel = { level -> _uiState.update { it.copy(txLevel = level) } }
+            onLevel = { level -> _txLevel.value = level }
         )
         remoteAudioPlayer = RemoteAudioPlayer(
-            onLevel = { level -> _uiState.update { it.copy(rxLevel = level) } }
+            onLevel = { level -> _rxLevel.value = level }
         )
     }
 
@@ -408,7 +418,13 @@ class AudioShareService : Service(), TransportListener {
             selectedApps.joinToString("、") { it.label }
         }
 
-        systemAudioCapturer.start(projection, outStream, targetUids, _uiState.value.audioCodec)
+        systemAudioCapturer.start(
+            projection = projection,
+            outputStream = outStream,
+            targetUids = targetUids,
+            codec = _uiState.value.audioCodec,
+            shouldSendPacket = { isPeerListening }
+        )
         applyLocalSpeakerMute(!_uiState.value.playLocalAudioWhileSharing)
         activeTransport?.sendControl(
             ControlCommand.ShareState(
@@ -441,7 +457,11 @@ class AudioShareService : Service(), TransportListener {
             return
         }
 
-        testToneCapturer.start(outStream, _uiState.value.audioCodec)
+        testToneCapturer.start(
+            outputStream = outStream,
+            codec = _uiState.value.audioCodec,
+            shouldSendPacket = { isPeerListening }
+        )
         activeTransport?.sendControl(
             ControlCommand.ShareState(sharing = true, source = AudioSourceType.TEST_TONE).toJson()
         )
@@ -467,6 +487,7 @@ class AudioShareService : Service(), TransportListener {
             )
         }
 
+        _txLevel.value = 0f
         _uiState.update {
             it.copy(
                 isSharingMyAudio = false,
@@ -546,6 +567,9 @@ class AudioShareService : Service(), TransportListener {
     }
 
     override fun onConnected(peerId: String, peerName: String, mode: TransportMode) {
+        // Stop background NSD discovery immediately once connected to save Wi-Fi power
+        nsdDiscoveryManager.stop()
+        isPeerListening = false
         remoteAudioPlayer.setListening(false)
         _uiState.update {
             it.copy(
@@ -563,6 +587,9 @@ class AudioShareService : Service(), TransportListener {
 
     override fun onDisconnected(reason: String?) {
         stopPingLoop()
+        isPeerListening = false
+        _txLevel.value = 0f
+        _rxLevel.value = 0f
         stopSharingMyAudio()
         remoteAudioPlayer.stop()
         activeTransport = null
@@ -603,12 +630,13 @@ class AudioShareService : Service(), TransportListener {
                 }
             }
             is ControlCommand.ListenState -> {
+                isPeerListening = cmd.listening
                 _uiState.update { state ->
                     state.copy(
                         statusMessage = if (cmd.listening) {
                             "對方已開啟收聽你的音訊"
                         } else {
-                            "對方目前已靜音"
+                            "對方目前已靜音（已自動暫停傳送省電）"
                         }
                     )
                 }
@@ -647,7 +675,7 @@ class AudioShareService : Service(), TransportListener {
                 }
             },
             300L,
-            2000L,
+            5000L,
             TimeUnit.MILLISECONDS
         )
     }

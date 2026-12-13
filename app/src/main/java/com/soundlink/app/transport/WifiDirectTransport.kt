@@ -80,6 +80,8 @@ class WifiDirectTransport(
                 WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> {
                     p2pManager.requestConnectionInfo(channel) { info ->
                         if (info != null && info.groupFormed) {
+                            // Stop active Wi-Fi P2P scanning once group forms to save radio power & avoid jitter
+                            p2pManager.stopPeerDiscovery(channel, null)
                             if (tcpStarted.compareAndSet(false, true)) {
                                 if (info.isGroupOwner) {
                                     Log.i(TAG, "Wi-Fi Direct Group Owner ready, listening on $port")

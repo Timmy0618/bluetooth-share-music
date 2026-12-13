@@ -46,10 +46,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +74,8 @@ import com.soundlink.app.ui.theme.TextMuted
 @Composable
 fun SessionScreen(
     state: SessionUiState,
+    txLevelFlow: StateFlow<Float>,
+    rxLevelFlow: StateFlow<Float>,
     connected: ConnectionState.Connected,
     installedApps: List<ShareableApp>,
     onSelectedAppsChange: (List<ShareableApp>) -> Unit,
@@ -226,8 +230,8 @@ fun SessionScreen(
                     )
                 }
 
-                AudioLevelMeter(
-                    level = state.rxLevel,
+                IsolatedAudioLevelMeter(
+                    levelFlow = rxLevelFlow,
                     activeColor = if (state.isListeningToPeer) AccentMint else AccentAmber
                 )
 
@@ -298,8 +302,8 @@ fun SessionScreen(
                     }
                 }
 
-                AudioLevelMeter(
-                    level = state.txLevel,
+                IsolatedAudioLevelMeter(
+                    levelFlow = txLevelFlow,
                     activeColor = AccentCyan
                 )
 
@@ -463,6 +467,15 @@ fun SessionScreen(
             }
         )
     }
+}
+
+@Composable
+private fun IsolatedAudioLevelMeter(
+    levelFlow: StateFlow<Float>,
+    activeColor: androidx.compose.ui.graphics.Color
+) {
+    val level by levelFlow.collectAsState()
+    AudioLevelMeter(level = level, activeColor = activeColor)
 }
 
 @Composable

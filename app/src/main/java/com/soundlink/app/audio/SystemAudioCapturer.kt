@@ -29,7 +29,8 @@ class SystemAudioCapturer(
         projection: MediaProjection,
         outputStream: OutputStream,
         targetUids: Set<Int> = emptySet(),
-        codec: AudioCodec = AudioCodec.PCM_LOSSLESS
+        codec: AudioCodec = AudioCodec.PCM_LOSSLESS,
+        shouldSendPacket: () -> Boolean = { true }
     ) {
         stop()
         mediaProjection = projection
@@ -93,6 +94,7 @@ class SystemAudioCapturer(
 
             try {
                 AudioConfig.writeStreamHeader(outputStream, codec)
+                var frameCounter = 0
                 while (running.get()) {
                     var offset = 0
                     while (offset < pcmBuffer.size && running.get()) {
@@ -106,13 +108,19 @@ class SystemAudioCapturer(
                     }
                     if (offset < pcmBuffer.size) break
 
-                    if (adpcmEncoder != null && adpcmBlock != null) {
-                        adpcmEncoder.encodeBlock(pcmBuffer, adpcmBlock)
-                        outputStream.write(adpcmBlock, 0, adpcmBlock.size)
-                    } else {
-                        outputStream.write(pcmBuffer, 0, pcmBuffer.size)
+                    // Save radio & CPU power: skip transmitting when peer is muted
+                    if (shouldSendPacket()) {
+                        if (adpcmEncoder != null && adpcmBlock != null) {
+                            adpcmEncoder.encodeBlock(pcmBuffer, adpcmBlock)
+                            outputStream.write(adpcmBlock, 0, adpcmBlock.size)
+                        } else {
+                            outputStream.write(pcmBuffer, 0, pcmBuffer.size)
+                        }
                     }
-                    onLevel(AudioConfig.computeRmsLevel(pcmBuffer, pcmBuffer.size))
+                    // Compute & report UI meter at ~12.5 Hz (every 80ms) instead of 100 Hz
+                    if ((frameCounter++ and 7) == 0) {
+                        onLevel(AudioConfig.computeRmsLevel(pcmBuffer, pcmBuffer.size))
+                    }
                 }
             } catch (e: Exception) {
                 if (running.get()) {

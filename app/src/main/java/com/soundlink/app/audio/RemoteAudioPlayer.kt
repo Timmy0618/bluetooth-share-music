@@ -86,12 +86,16 @@ class RemoteAudioPlayer(
             try {
                 var prebufferedCount = 0
                 var startedPlayback = false
+                var frameCounter = 0
 
                 streamReceiver.processStream(
                     inputStream = inputStream,
                     isRunning = { running.get() }
                 ) { pcmBuffer, length ->
-                    onLevel(AudioConfig.computeRmsLevel(pcmBuffer, length))
+                    // Report meter at ~12.5 Hz (every 80ms) to avoid excessive UI recomposition
+                    if ((frameCounter++ and 7) == 0) {
+                        onLevel(AudioConfig.computeRmsLevel(pcmBuffer, length))
+                    }
                     if (listening) {
                         track.write(pcmBuffer, 0, length, AudioTrack.WRITE_BLOCKING)
                         if (!startedPlayback) {

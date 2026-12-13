@@ -18,7 +18,11 @@ class TestToneCapturer(
 
     private val notes = doubleArrayOf(261.63, 329.63, 392.00, 493.88, 587.33, 493.88, 392.00, 329.63)
 
-    fun start(outputStream: OutputStream, codec: AudioCodec = AudioCodec.PCM_LOSSLESS) {
+    fun start(
+        outputStream: OutputStream,
+        codec: AudioCodec = AudioCodec.PCM_LOSSLESS,
+        shouldSendPacket: () -> Boolean = { true }
+    ) {
         stop()
         running.set(true)
 
@@ -36,6 +40,7 @@ class TestToneCapturer(
 
             try {
                 AudioConfig.writeStreamHeader(outputStream, codec)
+                var frameCounter = 0
                 while (running.get()) {
                     var offset = 0
                     for (i in 0 until samplesPerFrame) {
@@ -62,13 +67,17 @@ class TestToneCapturer(
                         globalSampleIndex++
                     }
 
-                    if (adpcmEncoder != null && adpcmBlock != null) {
-                        adpcmEncoder.encodeBlock(pcmBuffer, adpcmBlock)
-                        outputStream.write(adpcmBlock, 0, adpcmBlock.size)
-                    } else {
-                        outputStream.write(pcmBuffer, 0, pcmBuffer.size)
+                    if (shouldSendPacket()) {
+                        if (adpcmEncoder != null && adpcmBlock != null) {
+                            adpcmEncoder.encodeBlock(pcmBuffer, adpcmBlock)
+                            outputStream.write(adpcmBlock, 0, adpcmBlock.size)
+                        } else {
+                            outputStream.write(pcmBuffer, 0, pcmBuffer.size)
+                        }
                     }
-                    onLevel(AudioConfig.computeRmsLevel(pcmBuffer, pcmBuffer.size))
+                    if ((frameCounter++ and 7) == 0) {
+                        onLevel(AudioConfig.computeRmsLevel(pcmBuffer, pcmBuffer.size))
+                    }
 
                     nextFrameTimeNs += frameDurationNs
                     val sleepNs = nextFrameTimeNs - System.nanoTime()
