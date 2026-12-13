@@ -41,6 +41,12 @@ sealed class ConnectionState {
     ) : ConnectionState()
 }
 
+data class ShareableApp(
+    val packageName: String,
+    val label: String,
+    val uid: Int
+)
+
 data class SessionUiState(
     val deviceName: String = defaultDeviceName(),
     val transportMode: TransportMode = TransportMode.NEARBY,
@@ -48,10 +54,12 @@ data class SessionUiState(
     val discoveredPeers: List<DiscoveredPeer> = emptyList(),
     val localIpAddress: String = "未知",
     val lanPort: Int = 45678,
+    val selectedShareApps: List<ShareableApp> = emptyList(),
     val isSharingMyAudio: Boolean = false,
     val myAudioSource: AudioSourceType = AudioSourceType.SYSTEM_AUDIO,
     val isPeerSharingAudio: Boolean = false,
     val peerAudioSource: AudioSourceType = AudioSourceType.SYSTEM_AUDIO,
+    val peerSourceDetail: String = "",
     val isListeningToPeer: Boolean = false,
     val peerVolume: Float = 0.85f,
     val txLevel: Float = 0f,
@@ -67,7 +75,11 @@ data class SessionUiState(
 }
 
 sealed class ControlCommand {
-    data class ShareState(val sharing: Boolean, val source: AudioSourceType) : ControlCommand()
+    data class ShareState(
+        val sharing: Boolean,
+        val source: AudioSourceType,
+        val detail: String = ""
+    ) : ControlCommand()
     data class ListenState(val listening: Boolean) : ControlCommand()
 
     fun toJson(): String {
@@ -77,6 +89,7 @@ sealed class ControlCommand {
                 obj.put("cmd", "SHARE_STATE")
                 obj.put("sharing", sharing)
                 obj.put("source", source.wireValue)
+                obj.put("detail", detail)
             }
             is ListenState -> {
                 obj.put("cmd", "LISTEN_STATE")
@@ -93,7 +106,8 @@ sealed class ControlCommand {
                 when (obj.optString("cmd")) {
                     "SHARE_STATE" -> ShareState(
                         sharing = obj.optBoolean("sharing", false),
-                        source = AudioSourceType.fromWire(obj.optString("source"))
+                        source = AudioSourceType.fromWire(obj.optString("source")),
+                        detail = obj.optString("detail", "")
                     )
                     "LISTEN_STATE" -> ListenState(
                         listening = obj.optBoolean("listening", false)

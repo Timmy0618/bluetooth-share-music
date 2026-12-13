@@ -1,14 +1,18 @@
 # SoundLink — Android 無網路近場音訊分享 App
 
-兩台 Android 裝置安裝 SoundLink 後，無需外部 Wi-Fi 或行動網路即可配對直連，連線後雙方可自由切換**「分享我的系統聲音」**與**「收聽對方音訊（靜音 / 開啟 + 音量調整）」**。
+兩台 Android 裝置安裝 SoundLink 後，無需外部 Wi-Fi 或行動網路即可配對直連，連線後雙方可自由切換**「分享我的系統聲音（可指定特定 App 或全部系統音）」**與**「收聽對方音訊（靜音 / 開啟 + 音量調整）」**。
 
 ## 核心功能
 - **近場無網路直連（Nearby Connections）**：透過藍牙探索並自動升級為 Wi-Fi Direct，免 Wi-Fi、免開熱點即可配對傳送即時音訊。
 - **區域網 / 模擬器直連（LAN TCP）**：支援同 Wi-Fi 或本機雙模擬器透過 `adb forward` 測試。
-- **系統聲音即時擷取**：使用 Android `MediaProjection` + `AudioPlaybackCapture` 前景服務擷取 YouTube / 遊戲 / 瀏覽器等系統音訊。
+- **指定 App 音訊分享 & 防回音**：使用 Android 10+ `AudioPlaybackCaptureConfiguration.addMatchingUid()`，可勾選只分享特定 App（如 YouTube、Chrome、遊戲），或分享全部系統聲音（自動排除本 App 防止回音）。
 - **雙向自由控制**：連線後各自決定是否開啟收聽對方音訊、調整音量，並內建測試音源方便快速驗證。
 
-## 建置與本機雙模擬器測試
+## CI/CD 自動產出 APK（GitHub Actions）
+- 每次 push 至 `main` 或開 PR，[build-apk.yml](.github/workflows/build-apk.yml) 會自動編譯並上傳 `SoundLink-debug-apk` Artifact（可直接在 GitHub **Actions** 分頁下載）。
+- 推送 `v*` 標籤（例如 `git tag v1.0.0 && git push origin v1.0.0`）時，會自動建立 **GitHub Release** 並附上 `SoundLink-debug.apk`。
+
+## 本機建置與雙模擬器測試
 
 ```bash
 # 編譯 Debug APK

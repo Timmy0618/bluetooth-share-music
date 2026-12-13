@@ -23,6 +23,7 @@ import com.soundlink.app.model.ControlCommand
 import com.soundlink.app.model.DiscoveredPeer
 import com.soundlink.app.model.PendingConnection
 import com.soundlink.app.model.SessionUiState
+import com.soundlink.app.model.ShareableApp
 import com.soundlink.app.model.TransportMode
 import com.soundlink.app.transport.LanTcpTransport
 import com.soundlink.app.transport.NearbyTransport
@@ -105,6 +106,10 @@ class AudioShareService : Service(), TransportListener {
 
     fun setDeviceName(name: String) {
         _uiState.update { it.copy(deviceName = name.take(24)) }
+    }
+
+    fun setSelectedShareApps(apps: List<ShareableApp>) {
+        _uiState.update { it.copy(selectedShareApps = apps) }
     }
 
     fun startSearching() {
@@ -192,15 +197,27 @@ class AudioShareService : Service(), TransportListener {
             return
         }
 
-        systemAudioCapturer.start(projection, outStream)
+        val selectedApps = _uiState.value.selectedShareApps
+        val targetUids = selectedApps.map { it.uid }.toSet()
+        val detailLabel = if (selectedApps.isEmpty()) {
+            "全部系統聲音"
+        } else {
+            selectedApps.joinToString("、") { it.label }
+        }
+
+        systemAudioCapturer.start(projection, outStream, targetUids)
         activeTransport?.sendControl(
-            ControlCommand.ShareState(sharing = true, source = AudioSourceType.SYSTEM_AUDIO).toJson()
+            ControlCommand.ShareState(
+                sharing = true,
+                source = AudioSourceType.SYSTEM_AUDIO,
+                detail = detailLabel
+            ).toJson()
         )
         _uiState.update {
             it.copy(
                 isSharingMyAudio = true,
                 myAudioSource = AudioSourceType.SYSTEM_AUDIO,
-                statusMessage = "正在分享本機系統聲音"
+                statusMessage = "正在分享：$detailLabel"
             )
         }
         updateNotification()
@@ -355,8 +372,10 @@ class AudioShareService : Service(), TransportListener {
                     state.copy(
                         isPeerSharingAudio = cmd.sharing,
                         peerAudioSource = cmd.source,
+                        peerSourceDetail = cmd.detail,
                         statusMessage = if (cmd.sharing) {
-                            "對方正在分享音訊，可隨時開啟收聽"
+                            val label = cmd.detail.ifBlank { cmd.source.label }
+                            "對方正在分享「$label」，可隨時開啟收聽"
                         } else {
                             "對方已停止分享音訊"
                         }

@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import com.soundlink.app.model.ConnectionState
 import com.soundlink.app.model.SessionUiState
+import com.soundlink.app.model.ShareableApp
 import com.soundlink.app.model.TransportMode
 import com.soundlink.app.service.AudioShareService
 import com.soundlink.app.ui.DiscoveryScreen
@@ -88,6 +89,7 @@ class MainActivity : ComponentActivity() {
                 val service = audioService
                 val uiState by (service?.uiState?.collectAsState()
                     ?: remember { mutableStateOf(SessionUiState()) })
+                val installedApps = remember { loadShareableApps() }
                 val snackbarHostState = remember { SnackbarHostState() }
 
                 LaunchedEffect(uiState.statusMessage) {
@@ -111,6 +113,8 @@ class MainActivity : ComponentActivity() {
                                 SessionScreen(
                                     state = uiState,
                                     connected = conn,
+                                    installedApps = installedApps,
+                                    onSelectedAppsChange = { service?.setSelectedShareApps(it) },
                                     onToggleListenPeer = { service?.setListeningToPeer(it) },
                                     onPeerVolumeChange = { service?.setPeerVolume(it) },
                                     onStartShareSystemAudio = { requestSystemAudioCapture() },
@@ -185,6 +189,22 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             add(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    private fun loadShareableApps(): List<ShareableApp> {
+        val pm = packageManager
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolved = pm.queryIntentActivities(launcherIntent, 0)
+        return resolved
+            .mapNotNull { info ->
+                val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+                if (pkg == packageName) return@mapNotNull null
+                val uid = info.activityInfo?.applicationInfo?.uid ?: return@mapNotNull null
+                val label = info.loadLabel(pm)?.toString()?.ifBlank { pkg } ?: pkg
+                ShareableApp(packageName = pkg, label = label, uid = uid)
+            }
+            .distinctBy { it.packageName }
+            .sortedBy { it.label.lowercase() }
     }
 
     private fun requiredNearbyPermissions(): List<String> = buildList {

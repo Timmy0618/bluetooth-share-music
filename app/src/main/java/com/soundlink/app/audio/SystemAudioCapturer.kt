@@ -25,15 +25,29 @@ class SystemAudioCapturer(
     private var mediaProjection: MediaProjection? = null
 
     @SuppressLint("MissingPermission")
-    fun start(projection: MediaProjection, outputStream: OutputStream) {
+    fun start(
+        projection: MediaProjection,
+        outputStream: OutputStream,
+        targetUids: Set<Int> = emptySet()
+    ) {
         stop()
         mediaProjection = projection
 
-        val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
+        val configBuilder = AudioPlaybackCaptureConfiguration.Builder(projection)
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
             .addMatchingUsage(AudioAttributes.USAGE_GAME)
             .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-            .build()
+
+        val myUid = Process.myUid()
+        val filteredTargetUids = targetUids.filter { it != myUid }
+        if (filteredTargetUids.isNotEmpty()) {
+            filteredTargetUids.forEach { uid -> configBuilder.addMatchingUid(uid) }
+        } else {
+            // Prevent audio feedback loop when both devices share & listen simultaneously
+            configBuilder.excludeUid(myUid)
+        }
+
+        val captureConfig = configBuilder.build()
 
         val audioFormat = AudioFormat.Builder()
             .setEncoding(AudioConfig.ENCODING)
