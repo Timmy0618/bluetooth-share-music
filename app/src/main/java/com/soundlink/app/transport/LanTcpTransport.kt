@@ -2,6 +2,7 @@ package com.soundlink.app.transport
 
 import android.util.Log
 import com.soundlink.app.model.TransportMode
+import com.soundlink.app.video.VideoWireCodec
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -15,6 +16,8 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.SocketFactory
 
@@ -40,6 +43,7 @@ class LanTcpTransport(
         private const val FRAME_VIDEO_STOP: Byte = 0x07
 
         private const val PIPE_BUFFER_SIZE = 16384
+        private const val MAX_QUEUED_VIDEO_FRAMES = 4
     }
 
     override val mode: TransportMode = TransportMode.LAN
@@ -72,6 +76,13 @@ class LanTcpTransport(
 
     @Volatile
     private var incomingAudioPipeOut: PipedOutputStream? = null
+
+    private val videoQueueLock = Any()
+    private val videoSendQueue = LinkedBlockingQueue<ByteArray>()
+    private val videoSenderRunning = AtomicBoolean(false)
+
+    @Volatile
+    private var videoSenderThread: Thread? = null
 
     private val isListeningServer = AtomicBoolean(false)
     private var localName: String = "Android"
@@ -302,13 +313,64 @@ class LanTcpTransport(
 
     override fun sendVideoFrame(packet: ByteArray) {
         if (activeSocket == null || dataOut == null || packet.isEmpty()) return
-        sendFrame(FRAME_VIDEO_FRAME, packet)
+        ensureVideoSenderStarted()
+        val flags = packet[0].toInt() and 0xFF
+        val isConfig = (flags and VideoWireCodec.FLAG_CONFIG) != 0
+        val isKeyFrame = (flags and VideoWireCodec.FLAG_KEY_FRAME) != 0
+        synchronized(videoQueueLock) {
+            if (videoSendQueue.size >= MAX_QUEUED_VIDEO_FRAMES) {
+                if (isConfig || isKeyFrame) {
+                    // Evict oldest non-config frame so SPS/PPS and IDR keyframes always get through
+                    val it = videoSendQueue.iterator()
+                    while (it.hasNext()) {
+                        val queued = it.next()
+                        val queuedIsConfig = ((queued[0].toInt() and 0xFF) and VideoWireCodec.FLAG_CONFIG) != 0
+                        if (!queuedIsConfig) {
+                            it.remove()
+                            break
+                        }
+                    }
+                    videoSendQueue.offer(packet)
+                }
+                // Non-keyframe P-frame dropped under Wi-Fi congestion -> prevents bufferbloat & protects audio
+            } else {
+                videoSendQueue.offer(packet)
+            }
+        }
     }
 
     override fun sendVideoStop() {
+        stopVideoSender()
         if (activeSocket == null || dataOut == null) return
         executor().execute {
             sendFrame(FRAME_VIDEO_STOP, ByteArray(0))
+        }
+    }
+
+    private fun ensureVideoSenderStarted() {
+        if (!videoSenderRunning.compareAndSet(false, true)) return
+        val thread = Thread({
+            while (videoSenderRunning.get() && activeSocket != null) {
+                val packet = try {
+                    videoSendQueue.poll(50, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    break
+                } ?: continue
+                if (activeSocket == null || dataOut == null) break
+                sendFrame(FRAME_VIDEO_FRAME, packet)
+            }
+        }, "LanVideoSender").apply { isDaemon = true }
+        videoSenderThread = thread
+        thread.start()
+    }
+
+    private fun stopVideoSender() {
+        videoSenderRunning.set(false)
+        val t = videoSenderThread
+        videoSenderThread = null
+        t?.interrupt()
+        synchronized(videoQueueLock) {
+            videoSendQueue.clear()
         }
     }
 
@@ -321,6 +383,7 @@ class LanTcpTransport(
     }
 
     private fun cleanupActiveSocket() {
+        stopVideoSender()
         try {
             activeSocket?.close()
         } catch (_: Exception) {

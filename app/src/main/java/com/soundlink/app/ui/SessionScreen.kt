@@ -84,6 +84,7 @@ import com.soundlink.app.ui.theme.SurfaceCard
 import com.soundlink.app.ui.theme.SurfaceElevated
 import com.soundlink.app.ui.theme.TextMuted
 import com.soundlink.app.video.VideoPreset
+import com.soundlink.app.video.VideoStats
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
@@ -91,6 +92,7 @@ fun SessionScreen(
     state: SessionUiState,
     txLevelFlow: StateFlow<Float>,
     rxLevelFlow: StateFlow<Float>,
+    videoStatsFlow: StateFlow<VideoStats>,
     connected: ConnectionState.Connected,
     installedApps: List<ShareableApp>,
     actions: SessionActions
@@ -231,6 +233,12 @@ fun SessionScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (state.isWatchingPeerScreen) AccentCyan else TextMuted
                                 )
+                                if (state.isWatchingPeerScreen) {
+                                    IsolatedVideoStatsBadge(
+                                        statsFlow = videoStatsFlow,
+                                        textColor = TextMuted
+                                    )
+                                }
                             }
                         }
                         if (state.isWatchingPeerScreen) {
@@ -654,8 +662,30 @@ fun SessionScreen(
             state = state,
             peerName = connected.peerName,
             aspectRatio = videoAspectRatio,
+            videoStatsFlow = videoStatsFlow,
             actions = actions,
             onExit = { isFullscreenVideo = false }
+        )
+    }
+}
+
+@Composable
+private fun IsolatedVideoStatsBadge(
+    statsFlow: StateFlow<VideoStats>,
+    textColor: Color
+) {
+    val stats by statsFlow.collectAsState()
+    if (stats.fps > 0 || stats.droppedFrames > 0L) {
+        val text = buildString {
+            append("${stats.fps} fps · 解碼 ${stats.decodeMs}ms")
+            if (stats.droppedFrames > 0L) {
+                append(" · 跳幀 ${stats.droppedFrames}")
+            }
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = textColor
         )
     }
 }
@@ -698,6 +728,7 @@ private fun FullscreenVideoDialog(
     state: SessionUiState,
     peerName: String,
     aspectRatio: Float,
+    videoStatsFlow: StateFlow<VideoStats>,
     actions: SessionActions,
     onExit: () -> Unit
 ) {
@@ -762,6 +793,10 @@ private fun FullscreenVideoDialog(
                                 color = Color.White.copy(alpha = 0.75f)
                             )
                         }
+                        IsolatedVideoStatsBadge(
+                            statsFlow = videoStatsFlow,
+                            textColor = AccentCyan
+                        )
                     }
                     IconButton(onClick = onExit) {
                         Icon(

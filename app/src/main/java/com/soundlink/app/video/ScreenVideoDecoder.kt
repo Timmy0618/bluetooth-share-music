@@ -9,11 +9,12 @@ import com.soundlink.app.session.VideoFrameSinkPort
 
 /**
  * Hardware-accelerated H.264 decoder rendering directly to an attached Android [Surface].
- * Handles seamless surface switches (e.g. inline card <-> fullscreen dialog) and waits for
- * a clean IDR keyframe after every reconfigure so no corrupted frames are displayed.
+ * Backed by [VideoDecodePipeline] so incoming TCP packets are enqueued in O(1) without ever
+ * blocking the network read thread, and slow decoding drops stale frames cleanly to keyframe.
  */
 class ScreenVideoDecoder(
-    private val onRequestKeyFrame: () -> Unit
+    private val onRequestKeyFrame: () -> Unit,
+    onStats: (VideoStats) -> Unit = {}
 ) : VideoFrameSinkPort {
 
     companion object {
@@ -29,6 +30,17 @@ class ScreenVideoDecoder(
     private var configuredHeight: Int = 0
     private var cachedConfig: VideoFramePacket? = null
     private var waitingForKeyFrame: Boolean = true
+
+    private val hardwarePort = object : VideoHardwareDecoderPort {
+        override fun decodeFrame(frame: VideoFramePacket): Boolean = decodeOnWorker(frame)
+        override fun reset() = resetCodecAndConfig()
+    }
+
+    private val pipeline = VideoDecodePipeline(
+        decoderPort = hardwarePort,
+        onRequestKeyFrame = onRequestKeyFrame,
+        onStats = onStats
+    )
 
     fun attachSurface(newSurface: Surface) {
         val shouldRequestKeyFrame: Boolean
@@ -50,7 +62,6 @@ class ScreenVideoDecoder(
 
     fun detachSurface(oldSurface: Surface) {
         synchronized(lock) {
-            // Only detach if this is still the active surface (avoids race when switching to fullscreen)
             if (surface !== oldSurface) return
             releaseCodecLocked()
             surface = null
@@ -59,36 +70,44 @@ class ScreenVideoDecoder(
     }
 
     override fun onVideoFrame(packet: ByteArray) {
-        val frame = VideoWireCodec.decode(packet) ?: return
+        pipeline.onVideoFrame(packet)
+    }
+
+    override fun onVideoStopped() {
+        pipeline.onVideoStopped()
+    }
+
+    private fun decodeOnWorker(frame: VideoFramePacket): Boolean {
         synchronized(lock) {
             if (frame.isConfig) {
                 cachedConfig = frame
-                val activeSurface = surface ?: return
+                val activeSurface = surface ?: return false
                 if (codec == null || configuredWidth != frame.width || configuredHeight != frame.height) {
                     configureCodecLocked(frame.width, frame.height, activeSurface, frame)
                 } else {
                     feedInputLocked(frame, MediaCodec.BUFFER_FLAG_CODEC_CONFIG)
                 }
-                return
+                return false
             }
 
-            val activeSurface = surface ?: return
+            val activeSurface = surface ?: return false
             if (codec == null || configuredWidth != frame.width || configuredHeight != frame.height) {
                 val matchingCfg = cachedConfig?.takeIf { it.width == frame.width && it.height == frame.height }
                 configureCodecLocked(frame.width, frame.height, activeSurface, matchingCfg)
             }
 
             if (waitingForKeyFrame) {
-                if (!frame.isKeyFrame) return
+                if (!frame.isKeyFrame) return false
                 waitingForKeyFrame = false
             }
 
-            feedInputLocked(frame, if (frame.isKeyFrame) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
-            drainOutputLocked()
+            val queued = feedInputLocked(frame, if (frame.isKeyFrame) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+            val drained = drainOutputLocked()
+            return queued || drained
         }
     }
 
-    override fun onVideoStopped() {
+    private fun resetCodecAndConfig() {
         synchronized(lock) {
             releaseCodecLocked()
             cachedConfig = null
@@ -132,33 +151,40 @@ class ScreenVideoDecoder(
         }
     }
 
-    private fun feedInputLocked(frame: VideoFramePacket, codecFlags: Int) {
-        val decoder = codec ?: return
-        try {
+    private fun feedInputLocked(frame: VideoFramePacket, codecFlags: Int): Boolean {
+        val decoder = codec ?: return false
+        return try {
             val inIdx = decoder.dequeueInputBuffer(10_000L)
             if (inIdx >= 0) {
-                val inBuf = decoder.getInputBuffer(inIdx) ?: return
+                val inBuf = decoder.getInputBuffer(inIdx) ?: return false
                 inBuf.clear()
                 if (frame.payload.size <= inBuf.capacity()) {
                     inBuf.put(frame.payload)
                     decoder.queueInputBuffer(inIdx, 0, frame.payload.size, frame.ptsUs, codecFlags)
+                    true
                 } else {
                     decoder.queueInputBuffer(inIdx, 0, 0, 0L, 0)
+                    false
                 }
+            } else {
+                false
             }
         } catch (e: Exception) {
             Log.w(TAG, "Decoder input error, resetting: ${e.message}")
             releaseCodecLocked()
+            false
         }
     }
 
-    private fun drainOutputLocked() {
-        val decoder = codec ?: return
+    private fun drainOutputLocked(): Boolean {
+        val decoder = codec ?: return false
+        var renderedAny = false
         try {
             while (true) {
                 val outIdx = decoder.dequeueOutputBuffer(bufferInfo, 0L)
                 if (outIdx >= 0) {
                     decoder.releaseOutputBuffer(outIdx, true)
+                    renderedAny = true
                 } else {
                     break
                 }
@@ -167,6 +193,7 @@ class ScreenVideoDecoder(
             Log.w(TAG, "Decoder output error, resetting: ${e.message}")
             releaseCodecLocked()
         }
+        return renderedAny
     }
 
     private fun releaseCodecLocked() {

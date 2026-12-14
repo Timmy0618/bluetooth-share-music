@@ -43,6 +43,7 @@ import com.soundlink.app.ui.SessionActions
 import com.soundlink.app.ui.SessionScreen
 import com.soundlink.app.ui.theme.SoundLinkTheme
 import com.soundlink.app.video.VideoPreset
+import com.soundlink.app.video.VideoStats
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
@@ -176,10 +177,12 @@ class MainActivity : ComponentActivity() {
                         when (val conn = uiState.connectionState) {
                             is ConnectionState.Connected -> {
                                 val fallbackZero = remember { MutableStateFlow(0f) }
+                                val fallbackStats = remember { MutableStateFlow(VideoStats()) }
                                 SessionScreen(
                                     state = uiState,
                                     txLevelFlow = controller?.txLevel ?: fallbackZero,
                                     rxLevelFlow = controller?.rxLevel ?: fallbackZero,
+                                    videoStatsFlow = controller?.videoStats ?: fallbackStats,
                                     connected = conn,
                                     installedApps = installedApps,
                                     actions = sessionActions

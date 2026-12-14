@@ -262,6 +262,60 @@ class LanConnectivityTransportTest {
         }
     }
 
+    @Test
+    fun videoBurstDoesNotStallControlPingOverLoopback() {
+        val port = ServerSocket(0).use { it.localPort }
+        val connectedLatch = CountDownLatch(2)
+        val pongLatch = CountDownLatch(1)
+
+        lateinit var server: LanTcpTransport
+        server = LanTcpTransport(port, object : NoOpListener() {
+            override fun onConnected(peerId: String, peerName: String, mode: TransportMode) {
+                connectedLatch.countDown()
+            }
+
+            override fun onControlReceived(json: String) {
+                if (json.contains("PING")) {
+                    server.sendControl("""{"cmd":"PONG","t":99}""")
+                }
+            }
+        })
+        val client = LanTcpTransport(port + 1, object : NoOpListener() {
+            override fun onConnected(peerId: String, peerName: String, mode: TransportMode) {
+                connectedLatch.countDown()
+            }
+
+            override fun onControlReceived(json: String) {
+                if (json.contains("PONG")) {
+                    pongLatch.countDown()
+                }
+            }
+        })
+
+        try {
+            server.startDiscoveryAndAdvertising("Host")
+            Thread.sleep(150)
+            client.connectToPeer("127.0.0.1:$port", "Guest")
+            assertTrue(connectedLatch.await(5, TimeUnit.SECONDS))
+
+            // Burst 40 large video frames (64KB each) and immediately send a Ping
+            val bigFrame = VideoWireCodec.encode(0, 1920, 1080, 1000L, ByteArray(64 * 1024))
+            val burstStartMs = System.currentTimeMillis()
+            repeat(40) { client.sendVideoFrame(bigFrame) }
+            val sendElapsedMs = System.currentTimeMillis() - burstStartMs
+            assertTrue("Bounded video send queue must not block caller (took ${sendElapsedMs}ms)", sendElapsedMs < 100L)
+
+            val pingStartMs = System.currentTimeMillis()
+            client.sendControl("""{"cmd":"PING","t":99}""")
+            assertTrue("Ping/Pong stalled behind video burst", pongLatch.await(2, TimeUnit.SECONDS))
+            val rttMs = System.currentTimeMillis() - pingStartMs
+            assertTrue("Ping RTT during video burst should stay low (was ${rttMs}ms)", rttMs < 500L)
+        } finally {
+            client.disconnect()
+            server.disconnect()
+        }
+    }
+
     private class FakeNsdPort : NsdPort {
         val running = AtomicBoolean(false)
         val stopCalls = AtomicInteger(0)

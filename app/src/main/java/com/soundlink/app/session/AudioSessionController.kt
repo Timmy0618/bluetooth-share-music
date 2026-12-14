@@ -19,6 +19,7 @@ import com.soundlink.app.transport.PeerTransport
 import com.soundlink.app.transport.QrConnectable
 import com.soundlink.app.transport.TransportListener
 import com.soundlink.app.video.VideoPreset
+import com.soundlink.app.video.VideoStats
 import com.soundlink.app.video.VideoWireCodec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -58,6 +59,14 @@ class AudioSessionController(
 
     private val _rxLevel = MutableStateFlow(0f)
     val rxLevel: StateFlow<Float> = _rxLevel.asStateFlow()
+
+    // Isolated 1 Hz video decode telemetry flow (FPS / decode ms / drops)
+    private val _videoStats = MutableStateFlow(VideoStats())
+    val videoStats: StateFlow<VideoStats> = _videoStats.asStateFlow()
+
+    fun updateVideoStats(stats: VideoStats) {
+        _videoStats.value = stats
+    }
 
     @Volatile
     private var isPeerListening = false
@@ -467,6 +476,7 @@ class AudioSessionController(
 
         _txLevel.value = 0f
         _rxLevel.value = 0f
+        _videoStats.value = VideoStats()
         _uiState.update {
             it.copy(
                 connectionState = ConnectionState.Idle,
@@ -567,6 +577,7 @@ class AudioSessionController(
         videoFrameSink?.onVideoStopped()
         _txLevel.value = 0f
         _rxLevel.value = 0f
+        _videoStats.value = VideoStats()
 
         _uiState.update {
             it.copy(

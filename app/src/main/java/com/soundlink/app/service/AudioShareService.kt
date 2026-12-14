@@ -104,6 +104,11 @@ class AudioShareService : Service() {
                 if (::controller.isInitialized) {
                     controller.requestPeerKeyFrame()
                 }
+            },
+            onStats = { stats ->
+                if (::controller.isInitialized) {
+                    controller.updateVideoStats(stats)
+                }
             }
         )
 
