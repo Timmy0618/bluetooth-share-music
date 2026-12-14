@@ -1,26 +1,32 @@
 package com.soundlink.app.ui
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.Devices
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.QrCode2
@@ -46,8 +52,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,320 +61,147 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.soundlink.app.BuildConfig
+import com.soundlink.app.R
 import com.soundlink.app.model.ConnectionState
 import com.soundlink.app.model.DiscoveredPeer
 import com.soundlink.app.model.SessionUiState
 import com.soundlink.app.model.TransportMode
-import com.soundlink.app.ui.theme.AccentAmber
-import com.soundlink.app.ui.theme.AccentCyan
-import com.soundlink.app.ui.theme.AccentMint
-import com.soundlink.app.ui.theme.SurfaceCard
-import com.soundlink.app.ui.theme.SurfaceElevated
-import com.soundlink.app.ui.theme.TextMuted
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun DiscoveryScreen(
     state: SessionUiState,
-    hasAllPermissions: Boolean,
+    hasModePermissions: Boolean,
     actions: DiscoveryActions
 ) {
-    var targetAddress by rememberSaveable { mutableStateOf("10.0.2.2:45678") }
-    var showQrDialog by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    var targetAddress by rememberSaveable {
+        mutableStateOf(if (BuildConfig.DEBUG) "10.0.2.2:45678" else "")
+    }
+    var showQrDialog by rememberSaveable { mutableStateOf(false) }
 
     val isSearching = state.connectionState is ConnectionState.Searching
     val connectingState = state.connectionState as? ConnectionState.Connecting
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .imePadding(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // Header
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        val isExpanded = maxWidth >= 600.dp
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = if (isExpanded) 1040.dp else 600.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(AccentCyan.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.GraphicEq,
-                    contentDescription = null,
-                    tint = AccentCyan,
-                    modifier = Modifier.size(28.dp)
+            if (!hasModePermissions) {
+                PermissionBannerCard(onGrant = actions::requestPermissions)
+            }
+
+            if (connectingState != null) {
+                ConnectingBannerCard(
+                    peerName = connectingState.peerName,
+                    onCancel = actions::cancelConnecting
                 )
             }
-            Column {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "SoundLink",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AccentCyan,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(AccentCyan.copy(alpha = 0.14f))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-                Text(
-                    text = "雙向即時音訊分享 · 掃碼自動建立最佳連線",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextMuted
-                )
-            }
-        }
 
-        // Missing permissions warning banner
-        if (!hasAllPermissions) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = AccentAmber.copy(alpha = 0.14f)),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Warning,
-                            contentDescription = null,
-                            tint = AccentAmber
-                        )
-                        Text(
-                            text = "尚未授予全部必要權限（藍牙 / 附近裝置 / 定位 / 錄音 / 相機），可能導致無法連線。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = AccentAmber
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(onClick = actions::requestPermissions) {
-                        Text("授予", color = AccentAmber, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-
-        // Connecting progress banner
-        if (connectingState != null) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = AccentCyan.copy(alpha = 0.14f)),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.5.dp,
-                            color = AccentCyan
-                        )
-                        Column {
-                            Text(
-                                text = "正在連線至 ${connectingState.peerName}...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = AccentCyan
-                            )
-                            Text(
-                                text = "自動建立最佳連線通道中，請稍候...",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextMuted
-                            )
-                        }
-                    }
-                    TextButton(onClick = actions::cancelConnecting) {
-                        Text("取消")
-                    }
-                }
-            }
-        }
-
-        // Hero Card: Smart QR Code 1-Tap Auto-Connect
-        Card(
-            colors = CardDefaults.cardColors(containerColor = SurfaceElevated),
-            shape = RoundedCornerShape(20.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.QrCode2,
-                        contentDescription = null,
-                        tint = AccentMint
-                    )
-                    Text(
-                        text = "智慧 QR Code 一秒直連（最推薦）",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                Text(
-                    text = "掃碼後會自動優先走同 Wi-Fi 低延遲直連；若無共同 Wi-Fi 則自動切換至免流量本地熱點。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextMuted
-                )
+            if (isExpanded) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Button(
-                        onClick = {
-                            actions.prepareQrHost(false)
-                            showQrDialog = true
-                        },
+                    Column(
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("顯示 QR")
+                        QrHeroCard(
+                            onShowQr = {
+                                actions.prepareQrHost(false)
+                                showQrDialog = true
+                            },
+                            onScanQr = actions::scanQrCode
+                        )
+                        DeviceAndModeCard(
+                            deviceName = state.deviceName,
+                            transportMode = state.transportMode,
+                            onDeviceNameChange = actions::updateDeviceName,
+                            onSelectMode = actions::selectMode
+                        )
                     }
-                    Button(
-                        onClick = actions::scanQrCode,
+                    Column(
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentMint)
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("掃碼連線")
+                        TransportModeContent(
+                            state = state,
+                            isSearching = isSearching,
+                            targetAddress = targetAddress,
+                            onTargetAddressChange = { targetAddress = it },
+                            actions = actions
+                        )
                     }
                 }
+            } else {
+                QrHeroCard(
+                    onShowQr = {
+                        actions.prepareQrHost(false)
+                        showQrDialog = true
+                    },
+                    onScanQr = actions::scanQrCode
+                )
+                DeviceAndModeCard(
+                    deviceName = state.deviceName,
+                    transportMode = state.transportMode,
+                    onDeviceNameChange = actions::updateDeviceName,
+                    onSelectMode = actions::selectMode
+                )
+                TransportModeContent(
+                    state = state,
+                    isSearching = isSearching,
+                    targetAddress = targetAddress,
+                    onTargetAddressChange = { targetAddress = it },
+                    actions = actions
+                )
             }
-        }
-
-        // Device Name
-        OutlinedTextField(
-            value = state.deviceName,
-            onValueChange = actions::updateDeviceName,
-            label = { Text("本機顯示名稱（自動記憶）") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        // 3-Mode Transport Selector
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = "或選擇手動連線方式",
-                style = MaterialTheme.typography.labelLarge,
-                color = TextMuted
-            )
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
-                    selected = state.transportMode == TransportMode.LAN,
-                    onClick = { actions.selectMode(TransportMode.LAN) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3)
-                ) {
-                    Text("區域網", maxLines = 1)
-                }
-                SegmentedButton(
-                    selected = state.transportMode == TransportMode.WIFI_DIRECT,
-                    onClick = { actions.selectMode(TransportMode.WIFI_DIRECT) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3)
-                ) {
-                    Text("Wi-Fi 直連", maxLines = 1)
-                }
-                SegmentedButton(
-                    selected = state.transportMode == TransportMode.NEARBY,
-                    onClick = { actions.selectMode(TransportMode.NEARBY) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3)
-                ) {
-                    Text("Nearby", maxLines = 1)
-                }
-            }
-        }
-
-        when (state.transportMode) {
-            TransportMode.LAN -> LanSection(
-                isListening = isSearching,
-                localIp = state.localIpAddress,
-                port = state.lanPort,
-                discoveredPeers = state.discoveredPeers,
-                targetAddress = targetAddress,
-                onTargetAddressChange = { targetAddress = it },
-                onStartListening = actions::startSearch,
-                onStopListening = actions::stopSearch,
-                onConnectPeer = actions::connectPeer,
-                onConnectAddress = { actions.connectPeer(targetAddress) }
-            )
-            TransportMode.WIFI_DIRECT -> PeerScanSection(
-                title = "原生 Wi-Fi Direct 直連（免外網、免熱點）",
-                description = "直接透過 Android 系統 Wi-Fi Direct 建立點對點高頻寬連線，不經 Google Nearby，低延遲且穩定。請在兩支手機同時點開始掃描。",
-                icon = Icons.Rounded.WifiTethering,
-                isSearching = isSearching,
-                peers = state.discoveredPeers,
-                onStartSearch = actions::startSearch,
-                onStopSearch = actions::stopSearch,
-                onConnectPeer = actions::connectPeer
-            )
-            TransportMode.NEARBY -> PeerScanSection(
-                title = "Google Nearby 無網路直連",
-                description = "透過藍牙探索並自動升級為 Wi-Fi Direct。請確認兩支手機皆已開啟藍牙與系統定位。",
-                icon = Icons.AutoMirrored.Rounded.BluetoothSearching,
-                isSearching = isSearching,
-                peers = state.discoveredPeers,
-                onStartSearch = actions::startSearch,
-                onStopSearch = actions::stopSearch,
-                onConnectPeer = actions::connectPeer
-            )
         }
     }
 
     // Smart QR Host Dialog
     if (showQrDialog) {
         val qrString = state.qrPayloadString
-        val qrBitmap = remember(qrString) {
-            qrString?.let { QrCodeBitmapGenerator.generate(it, 512) }
+        val qrBitmap by produceState<Bitmap?>(initialValue = null, key1 = qrString) {
+            value = withContext(Dispatchers.Default) {
+                qrString?.let { QrCodeBitmapGenerator.generate(it, 512) }
+            }
         }
         AlertDialog(
             onDismissRequest = { showQrDialog = false },
-            title = { Text("讓另一台手機掃描此 QR Code") },
+            title = { Text(stringResource(R.string.qr_dialog_title)) },
             text = {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                 ) {
                     if (qrBitmap != null) {
                         Box(
@@ -378,9 +211,12 @@ fun DiscoveryScreen(
                                 .padding(12.dp)
                         ) {
                             Image(
-                                bitmap = qrBitmap.asImageBitmap(),
-                                contentDescription = "SoundLink QR Code",
-                                modifier = Modifier.size(210.dp)
+                                bitmap = qrBitmap!!.asImageBitmap(),
+                                contentDescription = stringResource(R.string.qr_code_content_description),
+                                modifier = Modifier
+                                    .sizeIn(maxWidth = 210.dp, maxHeight = 210.dp)
+                                    .fillMaxWidth(0.75f)
+                                    .aspectRatio(1f)
                             )
                         }
                     } else {
@@ -389,47 +225,60 @@ fun DiscoveryScreen(
 
                     Text(
                         text = if (state.isLocalHotspotActive) {
-                            "已包含免流量本地熱點 (${state.hotspotSsid}) 與區域網位址"
+                            stringResource(
+                                R.string.qr_status_hotspot_active,
+                                state.hotspotSsid.orEmpty()
+                            )
                         } else {
-                            "區域網位址：${state.localIpAddress}:${state.lanPort}"
+                            stringResource(
+                                R.string.qr_status_lan_only,
+                                state.localIpAddress,
+                                state.lanPort
+                            )
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (state.isLocalHotspotActive) AccentMint else TextMuted
+                        color = if (state.isLocalHotspotActive) colors.secondary else colors.onSurfaceVariant
                     )
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(SurfaceElevated)
+                            .background(colors.surfaceContainerHigh)
+                            .toggleable(
+                                value = state.isLocalHotspotActive,
+                                role = Role.Switch,
+                                onValueChange = { enabled ->
+                                    if (enabled) actions.prepareQrHost(true) else actions.stopLocalHotspot()
+                                }
+                            )
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "無共同 Wi-Fi？開啟本地熱點",
+                                text = stringResource(R.string.qr_hotspot_toggle_title),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                text = "免行動流量，掃碼自動連入",
+                                text = stringResource(R.string.qr_hotspot_toggle_subtitle),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextMuted
+                                color = colors.onSurfaceVariant
                             )
                         }
+                        Spacer(Modifier.width(8.dp))
                         Switch(
                             checked = state.isLocalHotspotActive,
-                            onCheckedChange = { enabled ->
-                                if (enabled) actions.prepareQrHost(true) else actions.stopLocalHotspot()
-                            }
+                            onCheckedChange = null
                         )
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { showQrDialog = false }) {
-                    Text("關閉")
+                    Text(stringResource(R.string.action_close))
                 }
             }
         )
@@ -439,20 +288,20 @@ fun DiscoveryScreen(
     if (pending != null) {
         AlertDialog(
             onDismissRequest = actions::rejectPending,
-            title = { Text("確認裝置配對") },
+            title = { Text(stringResource(R.string.pairing_dialog_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("裝置「${pending.peerName}」請求連線。")
+                    Text(stringResource(R.string.pairing_dialog_request, pending.peerName))
                     Text(
-                        text = "核對碼：${pending.authDigits}",
+                        text = stringResource(R.string.pairing_dialog_auth_code, pending.authDigits),
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
-                        color = AccentCyan
+                        color = colors.primary
                     )
                     Text(
-                        text = "請確認兩台手機畫面顯示的核對碼相同後再同意。",
+                        text = stringResource(R.string.pairing_dialog_hint),
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted
+                        color = colors.onSurfaceVariant
                     )
                 }
             },
@@ -461,22 +310,306 @@ fun DiscoveryScreen(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(end = 8.dp)
+                        modifier = Modifier
+                            .padding(end = 8.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite }
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Text("等待對方確認...", color = AccentCyan)
+                        Text(
+                            text = stringResource(R.string.pairing_waiting_peer),
+                            color = colors.primary
+                        )
                     }
                 } else {
                     Button(onClick = actions::acceptPending) {
-                        Text("同意連線")
+                        Text(stringResource(R.string.pairing_accept))
                     }
                 }
             },
             dismissButton = {
                 TextButton(onClick = actions::rejectPending) {
-                    Text("拒絕")
+                    Text(stringResource(R.string.pairing_reject))
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun PermissionBannerCard(onGrant: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Card(
+        colors = CardDefaults.cardColors(containerColor = colors.tertiaryContainer),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Warning,
+                    contentDescription = null,
+                    tint = colors.onTertiaryContainer
+                )
+                Text(
+                    text = stringResource(R.string.permission_banner_message),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onTertiaryContainer
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            TextButton(onClick = onGrant) {
+                Text(
+                    text = stringResource(R.string.action_grant),
+                    color = colors.onTertiaryContainer,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectingBannerCard(
+    peerName: String,
+    onCancel: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Card(
+        colors = CardDefaults.cardColors(containerColor = colors.primaryContainer),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.5.dp,
+                    color = colors.onPrimaryContainer
+                )
+                Column {
+                    Text(
+                        text = stringResource(R.string.connecting_to_peer, peerName),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onPrimaryContainer
+                    )
+                    Text(
+                        text = stringResource(R.string.connecting_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onPrimaryContainer.copy(alpha = 0.8f)
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            TextButton(onClick = onCancel) {
+                Text(
+                    text = stringResource(R.string.action_cancel),
+                    color = colors.onPrimaryContainer
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QrHeroCard(
+    onShowQr: () -> Unit,
+    onScanQr: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Card(
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceContainerHigh),
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.QrCode2,
+                    contentDescription = null,
+                    tint = colors.secondary
+                )
+                Text(
+                    text = stringResource(R.string.qr_card_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.semantics { heading() }
+                )
+            }
+            Text(
+                text = stringResource(R.string.qr_card_description),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onShowQr,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.action_show_qr),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Button(
+                    onClick = onScanQr,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.secondary,
+                        contentColor = colors.onSecondary
+                    )
+                ) {
+                    Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.action_scan_qr),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceAndModeCard(
+    deviceName: String,
+    transportMode: TransportMode,
+    onDeviceNameChange: (String) -> Unit,
+    onSelectMode: (TransportMode) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        OutlinedTextField(
+            value = deviceName,
+            onValueChange = onDeviceNameChange,
+            label = { Text(stringResource(R.string.label_device_name)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = stringResource(R.string.label_manual_transport),
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.onSurfaceVariant
+            )
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                    selected = transportMode == TransportMode.LAN,
+                    onClick = { onSelectMode(TransportMode.LAN) },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3)
+                ) {
+                    Text(
+                        text = stringResource(R.string.transport_lan),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                SegmentedButton(
+                    selected = transportMode == TransportMode.WIFI_DIRECT,
+                    onClick = { onSelectMode(TransportMode.WIFI_DIRECT) },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3)
+                ) {
+                    Text(
+                        text = stringResource(R.string.transport_wifi_direct),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                SegmentedButton(
+                    selected = transportMode == TransportMode.NEARBY,
+                    onClick = { onSelectMode(TransportMode.NEARBY) },
+                    shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3)
+                ) {
+                    Text(
+                        text = stringResource(R.string.transport_nearby),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransportModeContent(
+    state: SessionUiState,
+    isSearching: Boolean,
+    targetAddress: String,
+    onTargetAddressChange: (String) -> Unit,
+    actions: DiscoveryActions
+) {
+    when (state.transportMode) {
+        TransportMode.LAN -> LanSection(
+            isListening = isSearching,
+            localIp = state.localIpAddress,
+            port = state.lanPort,
+            discoveredPeers = state.discoveredPeers,
+            targetAddress = targetAddress,
+            onTargetAddressChange = onTargetAddressChange,
+            onStartListening = actions::startSearch,
+            onStopListening = actions::stopSearch,
+            onConnectPeer = actions::connectPeer,
+            onConnectAddress = { actions.connectPeer(targetAddress) }
+        )
+        TransportMode.WIFI_DIRECT -> PeerScanSection(
+            title = stringResource(R.string.wifi_direct_title),
+            description = stringResource(R.string.wifi_direct_description),
+            icon = Icons.Rounded.WifiTethering,
+            isSearching = isSearching,
+            peers = state.discoveredPeers,
+            onStartSearch = actions::startSearch,
+            onStopSearch = actions::stopSearch,
+            onConnectPeer = actions::connectPeer
+        )
+        TransportMode.NEARBY -> PeerScanSection(
+            title = stringResource(R.string.nearby_title),
+            description = stringResource(R.string.nearby_description),
+            icon = Icons.AutoMirrored.Rounded.BluetoothSearching,
+            isSearching = isSearching,
+            peers = state.discoveredPeers,
+            onStartSearch = actions::startSearch,
+            onStopSearch = actions::stopSearch,
+            onConnectPeer = actions::connectPeer
         )
     }
 }
@@ -485,15 +618,16 @@ fun DiscoveryScreen(
 private fun PeerScanSection(
     title: String,
     description: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     isSearching: Boolean,
     peers: List<DiscoveredPeer>,
     onStartSearch: () -> Unit,
     onStopSearch: () -> Unit,
     onConnectPeer: (String) -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     Card(
-        colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceContainer),
         shape = RoundedCornerShape(20.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -504,12 +638,13 @@ private fun PeerScanSection(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() }
             )
             Text(
                 text = description,
                 style = MaterialTheme.typography.bodySmall,
-                color = TextMuted
+                color = colors.onSurfaceVariant
             )
 
             if (!isSearching) {
@@ -520,7 +655,7 @@ private fun PeerScanSection(
                 ) {
                     Icon(icon, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("開始探索附近裝置")
+                    Text(stringResource(R.string.action_start_discovery))
                 }
             } else {
                 Row(
@@ -529,22 +664,24 @@ private fun PeerScanSection(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = AccentCyan
+                            color = colors.primary
                         )
                         Text(
-                            text = "正在掃描附近裝置...",
+                            text = stringResource(R.string.status_scanning_peers),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = AccentCyan
+                            color = colors.primary
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
                     OutlinedButton(onClick = onStopSearch) {
-                        Text("停止")
+                        Text(stringResource(R.string.action_stop))
                     }
                 }
             }
@@ -567,8 +704,9 @@ private fun LanSection(
     onConnectPeer: (String) -> Unit,
     onConnectAddress: () -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     Card(
-        colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceContainer),
         shape = RoundedCornerShape(20.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -577,14 +715,15 @@ private fun LanSection(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "同 Wi-Fi / 熱點自動發現（免輸入 IP）",
+                text = stringResource(R.string.lan_discovery_title),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() }
             )
             Text(
-                text = "本機位址：$localIp:$port。兩台連同一個 Wi-Fi 或熱點時，按下方按鈕會自動發現對方並開放連入。",
+                text = stringResource(R.string.lan_discovery_description, localIp, port),
                 style = MaterialTheme.typography.bodySmall,
-                color = TextMuted
+                color = colors.onSurfaceVariant
             )
 
             if (!isListening) {
@@ -595,7 +734,7 @@ private fun LanSection(
                 ) {
                     Icon(Icons.Rounded.Lan, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("開啟自動發現與等待連線")
+                    Text(stringResource(R.string.action_start_lan_discovery))
                 }
             } else {
                 Row(
@@ -604,22 +743,24 @@ private fun LanSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
-                            color = AccentMint
+                            color = colors.secondary
                         )
                         Text(
-                            text = "自動發現中 · Port $port",
-                            color = AccentMint,
+                            text = stringResource(R.string.status_lan_discovering, port),
+                            color = colors.secondary,
                             fontWeight = FontWeight.Medium
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
                     OutlinedButton(onClick = onStopListening) {
-                        Text("停止")
+                        Text(stringResource(R.string.action_stop))
                     }
                 }
             }
@@ -629,7 +770,7 @@ private fun LanSection(
     }
 
     Card(
-        colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceContainer),
         shape = RoundedCornerShape(20.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -638,33 +779,42 @@ private fun LanSection(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "手動輸入 IP 直連（或模擬器測試）",
+                text = stringResource(
+                    if (BuildConfig.DEBUG) R.string.manual_ip_title_debug else R.string.manual_ip_title
+                ),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() }
             )
             OutlinedTextField(
                 value = targetAddress,
                 onValueChange = onTargetAddressChange,
-                label = { Text("對方 IP:Port") },
+                label = { Text(stringResource(R.string.label_target_ip_port)) },
+                placeholder = { Text(stringResource(R.string.placeholder_target_ip_port)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AssistChip(
-                    onClick = { onTargetAddressChange("10.0.2.2:$port") },
-                    label = { Text("模擬器預設 10.0.2.2:$port") }
-                )
+            if (BuildConfig.DEBUG) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AssistChip(
+                        onClick = { onTargetAddressChange("10.0.2.2:$port") },
+                        label = { Text(stringResource(R.string.chip_emulator_default, port)) }
+                    )
+                }
             }
             Button(
                 onClick = onConnectAddress,
                 enabled = targetAddress.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AccentMint)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.secondary,
+                    contentColor = colors.onSecondary
+                )
             ) {
                 Icon(Icons.Rounded.Link, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("立即連線")
+                Text(stringResource(R.string.action_connect_now))
             }
         }
     }
@@ -676,24 +826,30 @@ private fun PeerList(
     onConnectPeer: (String) -> Unit
 ) {
     if (peers.isEmpty()) return
+    val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = "發現的裝置（點擊即可連線）",
+            text = stringResource(R.string.discovered_peers_heading),
             style = MaterialTheme.typography.labelMedium,
-            color = TextMuted
+            color = colors.onSurfaceVariant
         )
         peers.forEach { peer ->
+            val connectLabel = stringResource(R.string.a11y_connect_to_peer, peer.name)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(SurfaceElevated)
-                    .clickable { onConnectPeer(peer.id) }
+                    .background(colors.surfaceContainerHigh)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = connectLabel
+                    ) { onConnectPeer(peer.id) }
                     .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -701,28 +857,36 @@ private fun PeerList(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(AccentMint.copy(alpha = 0.18f)),
+                            .background(colors.secondaryContainer),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Devices,
                             contentDescription = null,
-                            tint = AccentMint,
+                            tint = colors.onSecondaryContainer,
                             modifier = Modifier.size(20.dp)
                         )
                     }
                     Column {
-                        Text(peer.name, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = peer.name,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text(
                             text = peer.id,
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "連線",
-                    color = AccentCyan,
+                    text = stringResource(R.string.action_connect),
+                    color = colors.primary,
                     fontWeight = FontWeight.SemiBold
                 )
             }

@@ -12,16 +12,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -33,7 +38,6 @@ import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tv
@@ -56,33 +60,35 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.soundlink.app.BuildConfig
+import com.soundlink.app.R
 import com.soundlink.app.audio.AudioCodec
 import com.soundlink.app.model.ConnectionState
 import com.soundlink.app.model.SessionUiState
 import com.soundlink.app.model.ShareableApp
 import com.soundlink.app.model.TransportMode
-import com.soundlink.app.ui.theme.AccentAmber
-import com.soundlink.app.ui.theme.AccentCyan
-import com.soundlink.app.ui.theme.AccentMint
-import com.soundlink.app.ui.theme.AccentRose
-import com.soundlink.app.ui.theme.SurfaceCard
-import com.soundlink.app.ui.theme.SurfaceElevated
-import com.soundlink.app.ui.theme.TextMuted
 import com.soundlink.app.video.VideoPreset
 import com.soundlink.app.video.VideoStats
 import kotlinx.coroutines.flow.StateFlow
@@ -97,8 +103,8 @@ fun SessionScreen(
     installedApps: List<ShareableApp>,
     actions: SessionActions
 ) {
-    var showAppPicker by remember { mutableStateOf(false) }
-    var isFullscreenVideo by remember { mutableStateOf(false) }
+    var showAppPicker by rememberSaveable { mutableStateOf(false) }
+    var isFullscreenVideo by rememberSaveable { mutableStateOf(false) }
     val videoAspectRatio = remember(state.peerVideoWidth, state.peerVideoHeight) {
         if (state.peerVideoWidth > 0 && state.peerVideoHeight > 0) {
             (state.peerVideoWidth.toFloat() / state.peerVideoHeight.toFloat()).coerceIn(0.42f, 2.4f)
@@ -107,540 +113,86 @@ fun SessionScreen(
         }
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .imePadding(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // Connection header bar
-        Card(
-            colors = CardDefaults.cardColors(containerColor = SurfaceElevated),
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth()
+        val isExpanded = maxWidth >= 600.dp
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = if (isExpanded) 1040.dp else 600.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(AccentMint)
-                    )
-                    Column {
-                        Text(
-                            text = "已連線：${connected.peerName}",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = when (connected.mode) {
-                                    TransportMode.NEARBY -> "Nearby 近場"
-                                    TransportMode.WIFI_DIRECT -> "Wi-Fi Direct 直連"
-                                    TransportMode.LAN -> "區域網 / 熱點直連"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextMuted
-                            )
-                            val ping = state.pingMs
-                            val pingColor = when {
-                                ping == null -> TextMuted
-                                ping < 60L -> AccentMint
-                                ping <= 150L -> AccentAmber
-                                else -> AccentRose
-                            }
-                            Text(
-                                text = if (ping != null) "Ping ${ping}ms" else "Ping --",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = pingColor,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(pingColor.copy(alpha = 0.14f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-                OutlinedButton(
-                    onClick = actions::disconnect,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentRose)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.LinkOff,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text("中斷")
-                }
-            }
-        }
-
-        // Card 0: Peer Screen Cast (Chromecast-style live video viewer when peer shares screen)
-        if (state.isPeerSharingScreen) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tv,
-                                contentDescription = null,
-                                tint = if (state.isWatchingPeerScreen) AccentCyan else TextMuted
-                            )
-                            Column {
-                                Text(
-                                    text = "對方的投影畫面",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                val dimLabel = if (state.peerVideoWidth > 0 && state.peerVideoHeight > 0) {
-                                    "${state.peerVideoWidth}×${state.peerVideoHeight} · 點擊畫面可全螢幕"
-                                } else {
-                                    "正在等待對方畫面..."
-                                }
-                                Text(
-                                    text = if (state.isWatchingPeerScreen) dimLabel else "已暫停觀看畫面（省電中）",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (state.isWatchingPeerScreen) AccentCyan else TextMuted
-                                )
-                                if (state.isWatchingPeerScreen) {
-                                    IsolatedVideoStatsBadge(
-                                        statsFlow = videoStatsFlow,
-                                        textColor = TextMuted
-                                    )
-                                }
-                            }
-                        }
-                        if (state.isWatchingPeerScreen) {
-                            IconButton(onClick = { isFullscreenVideo = true }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Fullscreen,
-                                    contentDescription = "全螢幕觀看",
-                                    tint = AccentCyan
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = state.isWatchingPeerScreen,
-                            onCheckedChange = { watching ->
-                                if (!watching) isFullscreenVideo = false
-                                actions.toggleWatchPeerScreen(watching)
-                            }
-                        )
-                    }
-
-                    if (state.isWatchingPeerScreen && !isFullscreenVideo) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 180.dp, max = 380.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color.Black)
-                                .clickable { isFullscreenVideo = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            VideoSurfaceViewport(
-                                aspectRatio = videoAspectRatio,
-                                attach = actions::attachVideoSurface,
-                                detach = actions::detachVideoSurface,
-                                modifier = Modifier
-                                    .heightIn(max = 380.dp)
-                                    .aspectRatio(videoAspectRatio)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Card 1: Peer Audio (Choose whether to play the other device's audio)
-        Card(
-            colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-            shape = RoundedCornerShape(22.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
+            if (isExpanded) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Icon(
-                            imageVector = if (state.isListeningToPeer) {
-                                Icons.Rounded.Headphones
-                            } else {
-                                Icons.AutoMirrored.Rounded.VolumeOff
-                            },
-                            contentDescription = null,
-                            tint = if (state.isListeningToPeer) AccentMint else TextMuted
-                        )
-                        Column {
-                            Text(
-                                text = "收聽對方的音訊",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            val peerLabel = state.peerSourceDetail.ifBlank { state.peerAudioSource.label }
-                            Text(
-                                text = when {
-                                    state.isPeerSharingAudio && state.isListeningToPeer ->
-                                        "正在播放：$peerLabel"
-                                    state.isPeerSharingAudio ->
-                                        "對方正在分享「$peerLabel」（目前靜音，開啟開關即可收聽）"
-                                    else ->
-                                        "對方尚未開始分享音訊"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (state.isPeerSharingAudio) AccentAmber else TextMuted
+                        if (state.isPeerSharingScreen) {
+                            PeerScreenCastCard(
+                                state = state,
+                                videoAspectRatio = videoAspectRatio,
+                                isFullscreenVideo = isFullscreenVideo,
+                                videoStatsFlow = videoStatsFlow,
+                                actions = actions,
+                                onEnterFullscreen = { isFullscreenVideo = true },
+                                onExitFullscreen = { isFullscreenVideo = false }
                             )
                         }
-                    }
-                    Switch(
-                        checked = state.isListeningToPeer,
-                        onCheckedChange = actions::toggleListenPeer
-                    )
-                }
-
-                IsolatedAudioLevelMeter(
-                    levelFlow = rxLevelFlow,
-                    activeColor = if (state.isListeningToPeer) AccentMint else AccentAmber
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                        contentDescription = null,
-                        tint = TextMuted,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Slider(
-                        value = state.peerVolume,
-                        onValueChange = actions::changePeerVolume,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "${(state.peerVolume * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextMuted
-                    )
-                }
-            }
-        }
-
-        // Card 2: My Audio (Share specific App(s), all system audio, or built-in test tone)
-        Card(
-            colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-            shape = RoundedCornerShape(22.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Cast,
-                        contentDescription = null,
-                        tint = if (state.isSharingMyAudio) AccentCyan else TextMuted
-                    )
-                    Column {
-                        Text(
-                            text = "分享我的音訊給對方",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        val activeDetail = if (state.selectedShareApps.isEmpty()) {
-                            "全部系統聲音（自動排除本 App 防回音）"
-                        } else {
-                            "指定 App：${state.selectedShareApps.joinToString("、") { it.label }}"
-                        }
-                        Text(
-                            text = if (state.isSharingMyAudio) {
-                                "傳送中：${state.myAudioSource.label}"
-                            } else {
-                                activeDetail
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (state.isSharingMyAudio) AccentCyan else TextMuted
+                        PeerAudioCard(
+                            state = state,
+                            rxLevelFlow = rxLevelFlow,
+                            actions = actions
                         )
                     }
-                }
-
-                IsolatedAudioLevelMeter(
-                    levelFlow = txLevelFlow,
-                    activeColor = AccentCyan
-                )
-
-                // Toggle: whether this phone's own speaker plays audio while sharing
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(SurfaceElevated)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "分享時本手機同時播放聲音",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = if (state.playLocalAudioWhileSharing) {
-                                "本手機與對方會同時放出聲音"
-                            } else {
-                                "本手機靜音，僅由對方播放（停止分享自動恢復）"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (state.playLocalAudioWhileSharing) TextMuted else AccentAmber
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Switch(
-                        checked = state.playLocalAudioWhileSharing,
-                        onCheckedChange = actions::togglePlayLocalWhileSharing
-                    )
-                }
-
-                // Toggle: Share screen along with audio (Chromecast-style)
-                val videoSupported = connected.mode != TransportMode.NEARBY
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(SurfaceElevated)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
+                    Column(
                         modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ScreenShare,
-                            contentDescription = null,
-                            tint = if (state.shareScreenWithAudio && videoSupported) AccentCyan else TextMuted,
-                            modifier = Modifier.size(20.dp)
+                        MyAudioShareCard(
+                            state = state,
+                            connected = connected,
+                            txLevelFlow = txLevelFlow,
+                            actions = actions,
+                            onOpenAppPicker = { showAppPicker = true }
                         )
-                        Column {
-                            Text(
-                                text = "同時分享畫面（像 Chromecast）",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = when {
-                                    !videoSupported -> "藍牙/近場頻寬不足，請改用區域網、QR Code 或 Wi-Fi Direct"
-                                    state.shareScreenWithAudio -> "硬體 H.264 投影：${state.videoPreset.label}"
-                                    else -> "僅分享聲音（開啟後可連同畫面一起即時投放）"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = when {
-                                    !videoSupported -> AccentAmber
-                                    state.shareScreenWithAudio -> AccentCyan
-                                    else -> TextMuted
-                                }
-                            )
-                        }
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Switch(
-                        checked = state.shareScreenWithAudio && videoSupported,
-                        enabled = videoSupported && !state.isSharingMyAudio,
-                        onCheckedChange = actions::toggleShareScreen
+                }
+            } else {
+                if (state.isPeerSharingScreen) {
+                    PeerScreenCastCard(
+                        state = state,
+                        videoAspectRatio = videoAspectRatio,
+                        isFullscreenVideo = isFullscreenVideo,
+                        videoStatsFlow = videoStatsFlow,
+                        actions = actions,
+                        onEnterFullscreen = { isFullscreenVideo = true },
+                        onExitFullscreen = { isFullscreenVideo = false }
                     )
                 }
-
-                if (!state.isSharingMyAudio && state.shareScreenWithAudio && videoSupported) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "畫面解析度與幀率",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextMuted
-                        )
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            VideoPreset.entries.forEachIndexed { idx, preset ->
-                                SegmentedButton(
-                                    selected = state.videoPreset == preset,
-                                    onClick = { actions.selectVideoPreset(preset) },
-                                    shape = SegmentedButtonDefaults.itemShape(
-                                        index = idx,
-                                        count = VideoPreset.entries.size
-                                    )
-                                ) {
-                                    Text(preset.shortLabel)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (!state.isSharingMyAudio) {
-                    // Audio quality / bandwidth mode selector
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "傳輸音質模式（已啟用 10ms 超低延遲與自動追趕）",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextMuted
-                        )
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            SegmentedButton(
-                                selected = state.audioCodec == AudioCodec.PCM_LOSSLESS,
-                                onClick = { actions.selectAudioCodec(AudioCodec.PCM_LOSSLESS) },
-                                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
-                            ) {
-                                Text("無損原音")
-                            }
-                            SegmentedButton(
-                                selected = state.audioCodec == AudioCodec.ADPCM_LOW_BW,
-                                onClick = { actions.selectAudioCodec(AudioCodec.ADPCM_LOW_BW) },
-                                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
-                            ) {
-                                Text("極速省頻寬 4:1")
-                            }
-                        }
-                    }
-
-                    // Per-app selection row
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(SurfaceElevated)
-                            .clickable { showAppPicker = true }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Apps,
-                                contentDescription = null,
-                                tint = AccentCyan,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = "音訊來源 App 範圍",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = if (state.selectedShareApps.isEmpty()) {
-                                        "全部系統聲音（點擊可指定特定 App）"
-                                    } else {
-                                        state.selectedShareApps.joinToString("、") { it.label }
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Text(
-                            text = "選擇 App",
-                            color = AccentCyan,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-
-                    Button(
-                        onClick = actions::startShareSystemAudio,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(Icons.Rounded.Cast, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            when {
-                                state.shareScreenWithAudio && videoSupported && state.selectedShareApps.isEmpty() ->
-                                    "投放畫面與系統聲音（全部 App）"
-                                state.shareScreenWithAudio && videoSupported ->
-                                    "投放畫面與 ${state.selectedShareApps.size} 個 App 聲音"
-                                state.selectedShareApps.isEmpty() ->
-                                    "分享本機系統聲音（全部 App）"
-                                else ->
-                                    "開始分享已選取的 ${state.selectedShareApps.size} 個 App 聲音"
-                            }
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = actions::startShareTestTone,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(Icons.Rounded.MusicNote, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("分享內建測試音源（快速驗證用）")
-                    }
-                } else {
-                    Button(
-                        onClick = actions::stopShareMyAudio,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentRose)
-                    ) {
-                        Icon(Icons.Rounded.Stop, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (state.isSharingMyScreen) "停止投放畫面與音訊" else "停止分享我的音訊")
-                    }
-                }
+                PeerAudioCard(
+                    state = state,
+                    rxLevelFlow = rxLevelFlow,
+                    actions = actions
+                )
+                MyAudioShareCard(
+                    state = state,
+                    connected = connected,
+                    txLevelFlow = txLevelFlow,
+                    actions = actions,
+                    onOpenAppPicker = { showAppPicker = true }
+                )
             }
         }
     }
@@ -670,17 +222,586 @@ fun SessionScreen(
 }
 
 @Composable
+private fun PeerScreenCastCard(
+    state: SessionUiState,
+    videoAspectRatio: Float,
+    isFullscreenVideo: Boolean,
+    videoStatsFlow: StateFlow<VideoStats>,
+    actions: SessionActions,
+    onEnterFullscreen: () -> Unit,
+    onExitFullscreen: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Card(
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceContainer),
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .toggleable(
+                            value = state.isWatchingPeerScreen,
+                            role = Role.Switch,
+                            onValueChange = { watching ->
+                                if (!watching) onExitFullscreen()
+                                actions.toggleWatchPeerScreen(watching)
+                            }
+                        )
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tv,
+                        contentDescription = null,
+                        tint = if (state.isWatchingPeerScreen) colors.primary else colors.onSurfaceVariant
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.peer_screen_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        val dimLabel = if (state.peerVideoWidth > 0 && state.peerVideoHeight > 0) {
+                            stringResource(
+                                R.string.peer_screen_dimensions,
+                                state.peerVideoWidth,
+                                state.peerVideoHeight
+                            )
+                        } else {
+                            stringResource(R.string.peer_screen_waiting)
+                        }
+                        Text(
+                            text = if (state.isWatchingPeerScreen) {
+                                dimLabel
+                            } else {
+                                stringResource(R.string.peer_screen_paused)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (state.isWatchingPeerScreen) colors.primary else colors.onSurfaceVariant
+                        )
+                        if (state.isWatchingPeerScreen) {
+                            IsolatedVideoStatsBadge(
+                                statsFlow = videoStatsFlow,
+                                textColor = colors.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = state.isWatchingPeerScreen,
+                        onCheckedChange = null
+                    )
+                }
+                if (state.isWatchingPeerScreen) {
+                    IconButton(onClick = onEnterFullscreen) {
+                        Icon(
+                            imageVector = Icons.Rounded.Fullscreen,
+                            contentDescription = stringResource(R.string.a11y_enter_fullscreen),
+                            tint = colors.primary
+                        )
+                    }
+                }
+            }
+
+            if (state.isWatchingPeerScreen && !isFullscreenVideo) {
+                val enterFullscreenLabel = stringResource(R.string.a11y_enter_fullscreen)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 180.dp, max = 380.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.Black)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = enterFullscreenLabel,
+                            onClick = onEnterFullscreen
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    VideoSurfaceViewport(
+                        aspectRatio = videoAspectRatio,
+                        attach = actions::attachVideoSurface,
+                        detach = actions::detachVideoSurface,
+                        modifier = Modifier
+                            .heightIn(max = 380.dp)
+                            .aspectRatio(videoAspectRatio)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PeerAudioCard(
+    state: SessionUiState,
+    rxLevelFlow: StateFlow<Float>,
+    actions: SessionActions
+) {
+    val colors = MaterialTheme.colorScheme
+    val volumePercent = (state.peerVolume * 100).toInt()
+    val volumeSliderLabel = stringResource(R.string.a11y_peer_volume_slider)
+    val volumePercentLabel = stringResource(R.string.a11y_volume_percent, volumePercent)
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceContainer),
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .toggleable(
+                        value = state.isListeningToPeer,
+                        role = Role.Switch,
+                        onValueChange = actions::toggleListenPeer
+                    )
+                    .padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = if (state.isListeningToPeer) {
+                            Icons.Rounded.Headphones
+                        } else {
+                            Icons.AutoMirrored.Rounded.VolumeOff
+                        },
+                        contentDescription = null,
+                        tint = if (state.isListeningToPeer) colors.secondary else colors.onSurfaceVariant
+                    )
+                    Column {
+                        Text(
+                            text = stringResource(R.string.peer_audio_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        val peerLabel = state.peerSourceDetail.ifBlank { state.peerAudioSource.label }
+                        Text(
+                            text = when {
+                                state.isPeerSharingAudio && state.isListeningToPeer ->
+                                    stringResource(R.string.peer_audio_playing, peerLabel)
+                                state.isPeerSharingAudio ->
+                                    stringResource(R.string.peer_audio_muted, peerLabel)
+                                else ->
+                                    stringResource(R.string.peer_audio_idle)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (state.isPeerSharingAudio) colors.tertiary else colors.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = state.isListeningToPeer,
+                    onCheckedChange = null
+                )
+            }
+
+            IsolatedAudioLevelMeter(
+                levelFlow = rxLevelFlow,
+                activeColor = if (state.isListeningToPeer) colors.secondary else colors.tertiary
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                    contentDescription = null,
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+                Slider(
+                    value = state.peerVolume,
+                    onValueChange = actions::changePeerVolume,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics {
+                            contentDescription = volumeSliderLabel
+                            stateDescription = volumePercentLabel
+                        }
+                )
+                Text(
+                    text = volumePercentLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MyAudioShareCard(
+    state: SessionUiState,
+    connected: ConnectionState.Connected,
+    txLevelFlow: StateFlow<Float>,
+    actions: SessionActions,
+    onOpenAppPicker: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Card(
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceContainer),
+        shape = RoundedCornerShape(22.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Cast,
+                    contentDescription = null,
+                    tint = if (state.isSharingMyAudio) colors.primary else colors.onSurfaceVariant
+                )
+                Column {
+                    Text(
+                        text = stringResource(R.string.my_audio_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                    val activeDetail = if (state.selectedShareApps.isEmpty()) {
+                        stringResource(R.string.my_audio_all_system)
+                    } else {
+                        stringResource(
+                            R.string.my_audio_selected_apps,
+                            state.selectedShareApps.joinToString("、") { it.label }
+                        )
+                    }
+                    Text(
+                        text = if (state.isSharingMyAudio) {
+                            stringResource(R.string.my_audio_sending, state.myAudioSource.label)
+                        } else {
+                            activeDetail
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.isSharingMyAudio) colors.primary else colors.onSurfaceVariant
+                    )
+                }
+            }
+
+            IsolatedAudioLevelMeter(
+                levelFlow = txLevelFlow,
+                activeColor = colors.primary
+            )
+
+            // Toggle: whether this phone's own speaker plays audio while sharing
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.surfaceContainerHigh)
+                    .toggleable(
+                        value = state.playLocalAudioWhileSharing,
+                        role = Role.Switch,
+                        onValueChange = actions::togglePlayLocalWhileSharing
+                    )
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.local_playback_title),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = stringResource(
+                            if (state.playLocalAudioWhileSharing) {
+                                R.string.local_playback_on
+                            } else {
+                                R.string.local_playback_off
+                            }
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.playLocalAudioWhileSharing) colors.onSurfaceVariant else colors.tertiary
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = state.playLocalAudioWhileSharing,
+                    onCheckedChange = null
+                )
+            }
+
+            // Toggle: Share screen along with audio (Chromecast-style)
+            val videoSupported = connected.mode != TransportMode.NEARBY
+            val screenToggleEnabled = videoSupported && !state.isSharingMyAudio
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.surfaceContainerHigh)
+                    .toggleable(
+                        value = state.shareScreenWithAudio && videoSupported,
+                        enabled = screenToggleEnabled,
+                        role = Role.Switch,
+                        onValueChange = actions::toggleShareScreen
+                    )
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ScreenShare,
+                        contentDescription = null,
+                        tint = if (state.shareScreenWithAudio && videoSupported) colors.primary else colors.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column {
+                        Text(
+                            text = stringResource(R.string.share_screen_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = when {
+                                !videoSupported -> stringResource(R.string.share_screen_unsupported)
+                                state.shareScreenWithAudio -> stringResource(
+                                    R.string.share_screen_enabled,
+                                    state.videoPreset.label
+                                )
+                                else -> stringResource(R.string.share_screen_audio_only)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when {
+                                !videoSupported -> colors.tertiary
+                                state.shareScreenWithAudio -> colors.primary
+                                else -> colors.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = state.shareScreenWithAudio && videoSupported,
+                    enabled = screenToggleEnabled,
+                    onCheckedChange = null
+                )
+            }
+
+            if (!state.isSharingMyAudio && state.shareScreenWithAudio && videoSupported) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.video_preset_heading),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant
+                    )
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        VideoPreset.entries.forEachIndexed { idx, preset ->
+                            SegmentedButton(
+                                selected = state.videoPreset == preset,
+                                onClick = { actions.selectVideoPreset(preset) },
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = idx,
+                                    count = VideoPreset.entries.size
+                                )
+                            ) {
+                                Text(
+                                    text = preset.shortLabel,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!state.isSharingMyAudio) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(R.string.audio_codec_heading),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant
+                    )
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        SegmentedButton(
+                            selected = state.audioCodec == AudioCodec.PCM_LOSSLESS,
+                            onClick = { actions.selectAudioCodec(AudioCodec.PCM_LOSSLESS) },
+                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.codec_pcm_short),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        SegmentedButton(
+                            selected = state.audioCodec == AudioCodec.ADPCM_LOW_BW,
+                            onClick = { actions.selectAudioCodec(AudioCodec.ADPCM_LOW_BW) },
+                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.codec_adpcm_short),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                val openAppPickerLabel = stringResource(R.string.a11y_open_app_picker)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.surfaceContainerHigh)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = openAppPickerLabel,
+                            onClick = onOpenAppPicker
+                        )
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Apps,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column {
+                            Text(
+                                text = stringResource(R.string.app_scope_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = if (state.selectedShareApps.isEmpty()) {
+                                    stringResource(R.string.app_scope_all_hint)
+                                } else {
+                                    state.selectedShareApps.joinToString("、") { it.label }
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.action_select_apps),
+                        color = colors.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Button(
+                    onClick = actions::startShareSystemAudio,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Rounded.Cast, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        when {
+                            state.shareScreenWithAudio && videoSupported && state.selectedShareApps.isEmpty() ->
+                                stringResource(R.string.action_cast_screen_all_audio)
+                            state.shareScreenWithAudio && videoSupported ->
+                                stringResource(R.string.action_cast_screen_selected_audio, state.selectedShareApps.size)
+                            state.selectedShareApps.isEmpty() ->
+                                stringResource(R.string.action_share_all_audio)
+                            else ->
+                                stringResource(R.string.action_share_selected_audio, state.selectedShareApps.size)
+                        }
+                    )
+                }
+
+                if (BuildConfig.DEBUG) {
+                    OutlinedButton(
+                        onClick = actions::startShareTestTone,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Rounded.MusicNote, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.action_share_test_tone))
+                    }
+                }
+            } else {
+                Button(
+                    onClick = actions::stopShareMyAudio,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.error,
+                        contentColor = colors.onError
+                    )
+                ) {
+                    Icon(Icons.Rounded.Stop, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        stringResource(
+                            if (state.isSharingMyScreen) {
+                                R.string.action_stop_cast_screen_audio
+                            } else {
+                                R.string.action_stop_share_audio
+                            }
+                        )
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun IsolatedVideoStatsBadge(
     statsFlow: StateFlow<VideoStats>,
     textColor: Color
 ) {
-    val stats by statsFlow.collectAsState()
+    val stats by statsFlow.collectAsStateWithLifecycle()
     if (stats.fps > 0 || stats.droppedFrames > 0L) {
-        val text = buildString {
-            append("${stats.fps} fps · 解碼 ${stats.decodeMs}ms")
-            if (stats.droppedFrames > 0L) {
-                append(" · 跳幀 ${stats.droppedFrames}")
-            }
+        val base = stringResource(R.string.video_stats_fps_decode, stats.fps, stats.decodeMs)
+        val text = if (stats.droppedFrames > 0L) {
+            base + stringResource(R.string.video_stats_dropped, stats.droppedFrames)
+        } else {
+            base
         }
         Text(
             text = text,
@@ -732,7 +853,12 @@ private fun FullscreenVideoDialog(
     actions: SessionActions,
     onExit: () -> Unit
 ) {
-    var showOverlay by remember { mutableStateOf(true) }
+    val colors = MaterialTheme.colorScheme
+    var showOverlay by rememberSaveable { mutableStateOf(true) }
+    val toggleOverlayLabel = stringResource(R.string.a11y_toggle_video_overlay)
+    val volumePercent = (state.peerVolume * 100).toInt()
+    val volumeSliderLabel = stringResource(R.string.a11y_peer_volume_slider)
+    val volumePercentLabel = stringResource(R.string.a11y_volume_percent, volumePercent)
 
     Dialog(
         onDismissRequest = onExit,
@@ -745,7 +871,10 @@ private fun FullscreenVideoDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .clickable { showOverlay = !showOverlay },
+                .clickable(
+                    onClickLabel = toggleOverlayLabel,
+                    onClick = { showOverlay = !showOverlay }
+                ),
             contentAlignment = Alignment.Center
         ) {
             val containerRatio = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 1f
@@ -765,43 +894,46 @@ private fun FullscreenVideoDialog(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.6f))
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .statusBarsPadding()
+                        .displayCutoutPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "$peerName · 畫面投影",
+                            text = stringResource(R.string.fullscreen_title, peerName),
                             style = MaterialTheme.typography.titleSmall,
                             color = Color.White,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        val info = buildString {
+                        val pingPart = state.pingMs?.let { stringResource(R.string.ping_value, it) }
+                        val info = listOfNotNull(
                             if (state.peerVideoWidth > 0 && state.peerVideoHeight > 0) {
-                                append("${state.peerVideoWidth}×${state.peerVideoHeight}")
-                            }
-                            state.pingMs?.let {
-                                if (isNotEmpty()) append(" · ")
-                                append("Ping ${it}ms")
-                            }
-                        }
+                                "${state.peerVideoWidth}×${state.peerVideoHeight}"
+                            } else null,
+                            pingPart
+                        ).joinToString(" · ")
                         if (info.isNotEmpty()) {
                             Text(
                                 text = info,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.75f)
+                                color = Color.White.copy(alpha = 0.78f)
                             )
                         }
                         IsolatedVideoStatsBadge(
                             statsFlow = videoStatsFlow,
-                            textColor = AccentCyan
+                            textColor = colors.primary
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
                     IconButton(onClick = onExit) {
                         Icon(
                             imageVector = Icons.Rounded.FullscreenExit,
-                            contentDescription = "離開全螢幕",
+                            contentDescription = stringResource(R.string.a11y_exit_fullscreen),
                             tint = Color.White
                         )
                     }
@@ -811,7 +943,9 @@ private fun FullscreenVideoDialog(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.6f))
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .navigationBarsPadding()
+                        .displayCutoutPadding()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -823,17 +957,22 @@ private fun FullscreenVideoDialog(
                             } else {
                                 Icons.AutoMirrored.Rounded.VolumeOff
                             },
-                            contentDescription = "切換對方聲音",
-                            tint = if (state.isListeningToPeer) AccentMint else AccentRose
+                            contentDescription = stringResource(R.string.a11y_toggle_peer_audio),
+                            tint = if (state.isListeningToPeer) colors.secondary else colors.error
                         )
                     }
                     Slider(
                         value = state.peerVolume,
                         onValueChange = actions::changePeerVolume,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics {
+                                contentDescription = volumeSliderLabel
+                                stateDescription = volumePercentLabel
+                            }
                     )
                     Text(
-                        text = "${(state.peerVolume * 100).toInt()}%",
+                        text = volumePercentLabel,
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White
                     )
@@ -846,9 +985,9 @@ private fun FullscreenVideoDialog(
 @Composable
 private fun IsolatedAudioLevelMeter(
     levelFlow: StateFlow<Float>,
-    activeColor: androidx.compose.ui.graphics.Color
+    activeColor: Color
 ) {
-    val level by levelFlow.collectAsState()
+    val level by levelFlow.collectAsStateWithLifecycle()
     AudioLevelMeter(level = level, activeColor = activeColor)
 }
 
@@ -859,10 +998,12 @@ private fun AppPickerDialog(
     onDismiss: () -> Unit,
     onConfirm: (List<ShareableApp>) -> Unit
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedPackages by remember {
-        mutableStateOf(initialSelected.map { it.packageName }.toSet())
+    val colors = MaterialTheme.colorScheme
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedPackageList by rememberSaveable {
+        mutableStateOf(initialSelected.map { it.packageName })
     }
+    val selectedPackages = remember(selectedPackageList) { selectedPackageList.toSet() }
 
     val filteredApps = remember(installedApps, searchQuery) {
         val q = searchQuery.trim()
@@ -874,18 +1015,18 @@ private fun AppPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("選擇要分享音訊的 App") },
+        title = { Text(stringResource(R.string.app_picker_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "勾選特定 App 只會傳送該 App 的聲音；不勾選任何項目則分享全部系統聲音。",
+                    text = stringResource(R.string.app_picker_description),
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextMuted
+                    color = colors.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("搜尋 App 名稱...") },
+                    placeholder = { Text(stringResource(R.string.app_picker_search_placeholder)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -901,26 +1042,25 @@ private fun AppPickerDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    selectedPackages = if (checked) {
-                                        selectedPackages - app.packageName
-                                    } else {
-                                        selectedPackages + app.packageName
+                                .toggleable(
+                                    value = checked,
+                                    role = Role.Checkbox,
+                                    onValueChange = { isChecked ->
+                                        selectedPackageList = if (isChecked) {
+                                            (selectedPackages + app.packageName).toList()
+                                        } else {
+                                            (selectedPackages - app.packageName).toList()
+                                        }
                                     }
-                                }
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                )
+                                .padding(horizontal = 6.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Checkbox(
                                 checked = checked,
-                                onCheckedChange = { isChecked ->
-                                    selectedPackages = if (isChecked) {
-                                        selectedPackages + app.packageName
-                                    } else {
-                                        selectedPackages - app.packageName
-                                    }
-                                }
+                                onCheckedChange = null
                             )
+                            Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = app.label,
@@ -931,7 +1071,7 @@ private fun AppPickerDialog(
                                 Text(
                                     text = app.packageName,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = TextMuted,
+                                    color = colors.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -949,19 +1089,23 @@ private fun AppPickerDialog(
                 }
             ) {
                 Text(
-                    if (selectedPackages.isEmpty()) "使用全部系統聲音" else "套用 (${selectedPackages.size})"
+                    if (selectedPackages.isEmpty()) {
+                        stringResource(R.string.app_picker_confirm_all)
+                    } else {
+                        stringResource(R.string.app_picker_confirm_count, selectedPackages.size)
+                    }
                 )
             }
         },
         dismissButton = {
-            Row {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (selectedPackages.isNotEmpty()) {
-                    TextButton(onClick = { selectedPackages = emptySet() }) {
-                        Text("清除")
+                    TextButton(onClick = { selectedPackageList = emptyList() }) {
+                        Text(stringResource(R.string.action_clear))
                     }
                 }
                 TextButton(onClick = onDismiss) {
-                    Text("取消")
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         }

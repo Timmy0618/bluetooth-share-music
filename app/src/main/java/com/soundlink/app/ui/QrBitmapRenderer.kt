@@ -9,13 +9,16 @@ object QrCodeBitmapGenerator {
     fun generate(content: String, sizePx: Int = 512): Bitmap? {
         return try {
             val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx)
-            val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.RGB_565)
-            for (x in 0 until sizePx) {
-                for (y in 0 until sizePx) {
-                    bitmap.setPixel(x, y, if (matrix.get(x, y)) Color.BLACK else Color.WHITE)
+            val pixels = IntArray(sizePx * sizePx)
+            for (y in 0 until sizePx) {
+                val rowOffset = y * sizePx
+                for (x in 0 until sizePx) {
+                    pixels[rowOffset + x] = if (matrix.get(x, y)) Color.BLACK else Color.WHITE
                 }
             }
-            bitmap
+            Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.RGB_565).apply {
+                setPixels(pixels, 0, sizePx, 0, 0, sizePx, sizePx)
+            }
         } catch (_: Exception) {
             null
         }

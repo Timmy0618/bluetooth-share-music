@@ -1,3 +1,136 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">SoundLink</string>
+    <string name="app_subtitle">雙向即時音訊分享 · 掃碼自動建立最佳連線</string>
+
+    <!-- MainActivity & Permissions -->
+    <string name="status_permissions_incomplete">部分權限尚未授予，可能無法使用近場連線或音訊擷取</string>
+    <string name="status_audio_capture_cancelled">已取消系統音訊擷取授權</string>
+    <string name="qr_scan_prompt">請掃描另一台手機的 SoundLink QR Code</string>
+    <string name="permission_banner_message">此連線模式需要相關裝置權限（藍牙 / 附近裝置 / 定位），尚未授予可能導致無法探索或連線。</string>
+    <string name="action_grant">授予</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_close">關閉</string>
+    <string name="action_stop">停止</string>
+    <string name="action_connect">連線</string>
+    <string name="action_disconnect">中斷</string>
+    <string name="action_clear">清除</string>
+
+    <!-- Connecting & Pairing -->
+    <string name="connecting_to_peer">正在連線至 %1$s...</string>
+    <string name="connecting_subtitle">自動建立最佳連線通道中，請稍候...</string>
+    <string name="pairing_dialog_title">確認裝置配對</string>
+    <string name="pairing_dialog_request">裝置「%1$s」請求連線。</string>
+    <string name="pairing_dialog_auth_code">核對碼：%1$s</string>
+    <string name="pairing_dialog_hint">請確認兩台手機畫面顯示的核對碼相同後再同意。</string>
+    <string name="pairing_waiting_peer">等待對方確認...</string>
+    <string name="pairing_accept">同意連線</string>
+    <string name="pairing_reject">拒絕</string>
+
+    <!-- Discovery Screen -->
+    <string name="qr_card_title">智慧 QR Code 一秒直連（最推薦）</string>
+    <string name="qr_card_description">掃碼後會自動優先走同 Wi-Fi 低延遲直連；若無共同 Wi-Fi 則自動切換至免流量本地熱點。</string>
+    <string name="action_show_qr">顯示 QR</string>
+    <string name="action_scan_qr">掃碼連線</string>
+    <string name="label_device_name">本機顯示名稱（自動記憶）</string>
+    <string name="label_manual_transport">或選擇手動連線方式</string>
+    <string name="transport_lan">區域網</string>
+    <string name="transport_wifi_direct">Wi-Fi 直連</string>
+    <string name="transport_nearby">Nearby</string>
+
+    <string name="wifi_direct_title">原生 Wi-Fi Direct 直連（免外網、免熱點）</string>
+    <string name="wifi_direct_description">直接透過 Android 系統 Wi-Fi Direct 建立點對點高頻寬連線，不經 Google Nearby，低延遲且穩定。請在兩支手機同時點開始掃描。</string>
+    <string name="nearby_title">Google Nearby 無網路直連</string>
+    <string name="nearby_description">透過藍牙探索並自動升級為 Wi-Fi Direct。請確認兩支手機皆已開啟藍牙與系統定位。</string>
+    <string name="action_start_discovery">開始探索附近裝置</string>
+    <string name="status_scanning_peers">正在掃描附近裝置...</string>
+
+    <string name="lan_discovery_title">同 Wi-Fi / 熱點自動發現（免輸入 IP）</string>
+    <string name="lan_discovery_description">本機位址：%1$s:%2$d。兩台連同一個 Wi-Fi 或熱點時，按下方按鈕會自動發現對方並開放連入。</string>
+    <string name="action_start_lan_discovery">開啟自動發現與等待連線</string>
+    <string name="status_lan_discovering">自動發現中 · Port %1$d</string>
+
+    <string name="manual_ip_title">手動輸入 IP 直連</string>
+    <string name="manual_ip_title_debug">手動輸入 IP 直連（含模擬器預設）</string>
+    <string name="label_target_ip_port">對方 IP:Port</string>
+    <string name="placeholder_target_ip_port">例如 192.168.1.20:45678</string>
+    <string name="chip_emulator_default">模擬器預設 10.0.2.2:%1$d</string>
+    <string name="action_connect_now">立即連線</string>
+
+    <string name="discovered_peers_heading">發現的裝置（點擊即可連線）</string>
+    <string name="a11y_connect_to_peer">連線至 %1$s</string>
+
+    <!-- QR Host Dialog -->
+    <string name="qr_dialog_title">讓另一台手機掃描此 QR Code</string>
+    <string name="qr_code_content_description">SoundLink 連線 QR Code</string>
+    <string name="qr_status_hotspot_active">已包含免流量本地熱點 (%1$s) 與區域網位址</string>
+    <string name="qr_status_lan_only">區域網位址：%1$s:%2$d</string>
+    <string name="qr_hotspot_toggle_title">無共同 Wi-Fi？開啟本地熱點</string>
+    <string name="qr_hotspot_toggle_subtitle">免行動流量，掃碼自動連入</string>
+
+    <!-- Session Screen -->
+    <string name="session_connected_peer">已連線：%1$s</string>
+    <string name="mode_label_nearby">Nearby 近場</string>
+    <string name="mode_label_wifi_direct">Wi-Fi Direct 直連</string>
+    <string name="mode_label_lan">區域網 / 熱點直連</string>
+    <string name="ping_value">Ping %1$dms</string>
+    <string name="ping_unknown">Ping --</string>
+
+    <string name="peer_screen_title">對方的投影畫面</string>
+    <string name="peer_screen_dimensions">%1$d×%2$d · 點擊畫面可全螢幕</string>
+    <string name="peer_screen_waiting">正在等待對方畫面...</string>
+    <string name="peer_screen_paused">已暫停觀看畫面（省電中）</string>
+    <string name="a11y_enter_fullscreen">全螢幕觀看</string>
+    <string name="a11y_exit_fullscreen">離開全螢幕</string>
+    <string name="a11y_toggle_video_overlay">顯示或隱藏控制列</string>
+    <string name="a11y_toggle_peer_audio">切換對方聲音</string>
+    <string name="a11y_peer_volume_slider">對方音訊音量</string>
+    <string name="a11y_volume_percent">%1$d%%</string>
+    <string name="video_stats_fps_decode">%1$d fps · 解碼 %2$dms</string>
+    <string name="video_stats_dropped"> · 跳幀 %1$d</string>
+    <string name="fullscreen_title">%1$s · 畫面投影</string>
+
+    <string name="peer_audio_title">收聽對方的音訊</string>
+    <string name="peer_audio_playing">正在播放：%1$s</string>
+    <string name="peer_audio_muted">對方正在分享「%1$s」（目前靜音，開啟開關即可收聽）</string>
+    <string name="peer_audio_idle">對方尚未開始分享音訊</string>
+
+    <string name="my_audio_title">分享我的音訊給對方</string>
+    <string name="my_audio_all_system">全部系統聲音（自動排除本 App 防回音）</string>
+    <string name="my_audio_selected_apps">指定 App：%1$s</string>
+    <string name="my_audio_sending">傳送中：%1$s</string>
+
+    <string name="local_playback_title">分享時本手機同時播放聲音</string>
+    <string name="local_playback_on">本手機與對方會同時放出聲音</string>
+    <string name="local_playback_off">本手機靜音，僅由對方播放（停止分享自動恢復）</string>
+
+    <string name="share_screen_title">同時分享畫面（像 Chromecast）</string>
+    <string name="share_screen_unsupported">藍牙/近場頻寬不足，請改用區域網、QR Code 或 Wi-Fi Direct</string>
+    <string name="share_screen_enabled">硬體 H.264 投影：%1$s</string>
+    <string name="share_screen_audio_only">僅分享聲音（開啟後可連同畫面一起即時投放）</string>
+
+    <string name="video_preset_heading">畫面解析度與幀率</string>
+    <string name="audio_codec_heading">傳輸音質模式（已啟用 10ms 超低延遲與自動追趕）</string>
+    <string name="codec_pcm_short">無損原音</string>
+    <string name="codec_adpcm_short">省頻寬 4:1</string>
+
+    <string name="app_scope_title">音訊來源 App 範圍</string>
+    <string name="app_scope_all_hint">全部系統聲音（點擊可指定特定 App）</string>
+    <string name="action_select_apps">選擇 App</string>
+    <string name="a11y_open_app_picker">選擇要分享音訊的 App</string>
+
+    <string name="action_cast_screen_all_audio">投放畫面與系統聲音（全部 App）</string>
+    <string name="action_cast_screen_selected_audio">投放畫面與 %1$d 個 App 聲音</string>
+    <string name="action_share_all_audio">分享本機系統聲音（全部 App）</string>
+    <string name="action_share_selected_audio">開始分享已選取的 %1$d 個 App 聲音</string>
+    <string name="action_share_test_tone">分享內建測試音源（開發驗證用）</string>
+    <string name="action_stop_cast_screen_audio">停止投放畫面與音訊</string>
+    <string name="action_stop_share_audio">停止分享我的音訊</string>
+
+    <!-- App Picker Dialog -->
+    <string name="app_picker_title">選擇要分享音訊的 App</string>
+    <string name="app_picker_description">勾選特定 App 只會傳送該 App 的聲音；不勾選任何項目則分享全部系統聲音。</string>
+    <string name="app_picker_search_placeholder">搜尋 App 名稱...</string>
+    <string name="app_picker_confirm_all">使用全部系統聲音</string>
+    <string name="app_picker_confirm_count">套用 (%1$d)</string>
 </resources>
