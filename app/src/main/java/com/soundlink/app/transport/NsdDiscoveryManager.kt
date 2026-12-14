@@ -7,6 +7,7 @@ import android.util.Log
 import com.soundlink.app.model.DiscoveredPeer
 import com.soundlink.app.model.TransportMode
 import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -114,7 +115,9 @@ class NsdDiscoveryManager(
                     if (info.serviceName == registeredServiceName) return
                     val host = info.host
                     val ip = if (host is Inet4Address) host.hostAddress else host?.hostAddress
-                    if (ip.isNullOrBlank() || ip == "127.0.0.1") return
+                    if (ip.isNullOrBlank()) return
+                    // Our own service can resolve before onServiceRegistered tells us our name, so match by address
+                    if (NetworkInterface.getByInetAddress(host) != null) return
                     val peerId = "$ip:${info.port}"
                     serviceNameToPeerId[info.serviceName] = peerId
                     onPeerFoundCallback?.invoke(

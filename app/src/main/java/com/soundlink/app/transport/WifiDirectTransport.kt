@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.wifi.p2p.WifiP2pConfig
+import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Handler
@@ -72,6 +73,11 @@ class WifiDirectTransport(
         override fun onReceive(ctx: Context, intent: Intent) {
             if (disconnected.get()) return
             when (intent.action) {
+                // Sticky before Android 10, so this also delivers the initial name there
+                WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION -> {
+                    @Suppress("DEPRECATION")
+                    reportLocalName(intent.getParcelableExtra(WifiP2pManager.EXTRA_WIFI_P2P_DEVICE))
+                }
                 WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION -> {
                     p2pManager.requestPeers(channel) { peerList ->
                         peerList.deviceList.forEach { device ->
@@ -118,6 +124,10 @@ class WifiDirectTransport(
                 }
             }
         }
+    }
+
+    private fun reportLocalName(device: WifiP2pDevice?) {
+        device?.deviceName?.takeIf { it.isNotBlank() }?.let(listener::onLocalNameResolved)
     }
 
     private fun connectClientWithRetry(ownerIp: String, attempt: Int) {
@@ -178,6 +188,9 @@ class WifiDirectTransport(
             }
             clearingStaleGroup.set(false)
             registerReceiverIfNeeded()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                p2pManager.requestDeviceInfo(channel) { reportLocalName(it) }
+            }
             p2pManager.discoverPeers(channel, object : WifiP2pManager.ActionListener {
                 override fun onSuccess() {
                     Log.i(TAG, "Wi-Fi Direct peer discovery started")
@@ -244,6 +257,7 @@ class WifiDirectTransport(
     private fun registerReceiverIfNeeded() {
         if (!receiverRegistered.compareAndSet(false, true)) return
         val filter = IntentFilter().apply {
+            addAction(WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION)
             addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION)
             addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
         }

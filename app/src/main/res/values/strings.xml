@@ -34,6 +34,9 @@
     <string name="action_show_qr">顯示 QR</string>
     <string name="action_scan_qr">掃碼連線</string>
     <string name="label_device_name">本機顯示名稱（自動記憶）</string>
+    <string name="visible_name">本機名稱：%1$s</string>
+    <string name="visible_name_hint">對方手機上會看到這個名稱</string>
+    <string name="visible_name_hint_wifi_direct">對方掃描時會看到這個名稱。Wi-Fi 直連使用 Android 系統名稱，與上方設定的「%1$s」不同。</string>
     <string name="label_manual_transport">或選擇手動連線方式</string>
     <string name="transport_lan">區域網</string>
     <string name="transport_wifi_direct">Wi-Fi 直連</string>

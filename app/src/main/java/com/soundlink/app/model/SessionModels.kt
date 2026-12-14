@@ -53,6 +53,8 @@ data class ShareableApp(
 
 data class SessionUiState(
     val deviceName: String = DEFAULT_DEVICE_NAME,
+    // Name the peer actually sees for this device right now (Wi-Fi Direct uses the OS name, not deviceName)
+    val visibleName: String? = null,
     val transportMode: TransportMode = TransportMode.LAN,
     val connectionState: ConnectionState = ConnectionState.Idle,
     val discoveredPeers: List<DiscoveredPeer> = emptyList(),

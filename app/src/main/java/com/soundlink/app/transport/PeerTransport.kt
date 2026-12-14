@@ -11,6 +11,8 @@ import javax.net.SocketFactory
 interface TransportListener {
     fun onPeerFound(peer: DiscoveredPeer)
     fun onPeerLost(peerId: String)
+    /** The OS reported the name peers see for this device (Wi-Fi Direct ignores the in-app name). */
+    fun onLocalNameResolved(name: String) {}
     fun onConnectionInitiated(pending: PendingConnection)
     fun onConnected(peerId: String, peerName: String, mode: TransportMode)
     fun onDisconnected(reason: String?)

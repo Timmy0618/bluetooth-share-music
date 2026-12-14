@@ -37,6 +37,25 @@ class AudioSessionControllerTest {
     }
 
     @Test
+    fun visibleNameIsWhatThePeerSeesInEachMode() {
+        val env = TestEnv(prefs = FakePrefsPort(storedName = "AppName"))
+        val c = env.controller
+
+        c.setTransportMode(TransportMode.NEARBY)
+        c.startSearching()
+        assertEquals("AppName", c.uiState.value.visibleName)
+        c.onLocalNameResolved("late Wi-Fi Direct callback")
+        assertEquals("AppName", c.uiState.value.visibleName)
+
+        c.setTransportMode(TransportMode.WIFI_DIRECT)
+        c.startSearching()
+        assertNull("Must not show the in-app name before the OS name is known", c.uiState.value.visibleName)
+        c.onLocalNameResolved("Android_ab12")
+        c.connectToPeer("aa:bb")
+        assertEquals("Android_ab12", c.uiState.value.visibleName)
+    }
+
+    @Test
     fun pendingConfirmationMarksLocalAcceptedAndConnects() {
         val env = TestEnv()
         env.controller.startSearching()

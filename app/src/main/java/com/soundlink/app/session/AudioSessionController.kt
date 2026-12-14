@@ -186,6 +186,8 @@ class AudioSessionController(
         _uiState.update {
             it.copy(
                 connectionState = ConnectionState.Searching,
+                // Wi-Fi Direct advertises the OS name; wait for onLocalNameResolved instead of showing a wrong one
+                visibleName = myName.takeIf { state.transportMode != TransportMode.WIFI_DIRECT },
                 discoveredPeers = emptyList(),
                 localIpAddress = localIp,
                 statusMessage = when (state.transportMode) {
@@ -235,9 +237,11 @@ class AudioSessionController(
         if (withLocalHotspot) {
             _uiState.update { it.copy(statusMessage = "正在啟動免流量本地熱點...") }
         }
-        qrTransport.prepareQrHost(resolvedDeviceName(), withLocalHotspot) { info, status ->
+        val myName = resolvedDeviceName()
+        qrTransport.prepareQrHost(myName, withLocalHotspot) { info, status ->
             _uiState.update {
                 it.copy(
+                    visibleName = myName,
                     localIpAddress = info.localIp,
                     qrPayloadString = info.qrPayloadString,
                     hotspotSsid = info.hotspotSsid,
@@ -281,9 +285,11 @@ class AudioSessionController(
             return
         }
 
+        val myName = resolvedDeviceName()
         _uiState.update {
             it.copy(
                 transportMode = TransportMode.LAN,
+                visibleName = myName,
                 connectionState = ConnectionState.Connecting(
                     peerId = payload.lanIp ?: payload.hotspotSsid ?: "QR",
                     peerName = payload.name
@@ -291,7 +297,7 @@ class AudioSessionController(
                 statusMessage = "正在自動選擇最佳方式連線至 ${payload.name}..."
             )
         }
-        qrTransport.connectViaQrCode(payload, resolvedDeviceName()) { status ->
+        qrTransport.connectViaQrCode(payload, myName) { status ->
             reportStatusMessage(status)
         }
     }
@@ -303,13 +309,15 @@ class AudioSessionController(
         val transport = activeTransport ?: transportFactory.create(state.transportMode, state.lanPort, this).also {
             activeTransport = it
         }
+        val myName = resolvedDeviceName()
         _uiState.update {
             it.copy(
                 connectionState = ConnectionState.Connecting(peerId, peerName),
+                visibleName = if (state.transportMode == TransportMode.WIFI_DIRECT) it.visibleName else myName,
                 statusMessage = "正在連線至 $peerName..."
             )
         }
-        transport.connectToPeer(peerId, resolvedDeviceName())
+        transport.connectToPeer(peerId, myName)
     }
 
     fun acceptPendingConnection() {
@@ -516,6 +524,12 @@ class AudioSessionController(
     override fun onPeerLost(peerId: String) {
         _uiState.update { state ->
             state.copy(discoveredPeers = state.discoveredPeers.filterNot { it.id == peerId })
+        }
+    }
+
+    override fun onLocalNameResolved(name: String) {
+        _uiState.update {
+            if (it.transportMode == TransportMode.WIFI_DIRECT) it.copy(visibleName = name) else it
         }
     }
 

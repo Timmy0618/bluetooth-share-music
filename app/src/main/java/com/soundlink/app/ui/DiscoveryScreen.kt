@@ -119,6 +119,7 @@ fun DiscoveryScreen(
             if (connectingState != null) {
                 ConnectingBannerCard(
                     peerName = connectingState.peerName,
+                    visibleName = state.visibleName,
                     onCancel = actions::cancelConnecting
                 )
             }
@@ -226,6 +227,13 @@ fun DiscoveryScreen(
                         CircularProgressIndicator()
                     }
 
+                    state.visibleName?.let {
+                        Text(
+                            text = stringResource(R.string.visible_name, it),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
                     Text(
                         text = if (state.isLocalHotspotActive) {
                             stringResource(
@@ -295,6 +303,12 @@ fun DiscoveryScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.pairing_dialog_request, pending.peerName))
+                    state.visibleName?.let {
+                        Text(
+                            text = stringResource(R.string.visible_name, it),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                     Text(
                         text = stringResource(R.string.pairing_dialog_auth_code, pending.authDigits),
                         style = MaterialTheme.typography.headlineMedium,
@@ -384,6 +398,7 @@ private fun PermissionBannerCard(onGrant: () -> Unit) {
 @Composable
 private fun ConnectingBannerCard(
     peerName: String,
+    visibleName: String?,
     onCancel: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -418,6 +433,13 @@ private fun ConnectingBannerCard(
                         fontWeight = FontWeight.SemiBold,
                         color = colors.onPrimaryContainer
                     )
+                    if (visibleName != null) {
+                        Text(
+                            text = stringResource(R.string.visible_name, visibleName),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onPrimaryContainer
+                        )
+                    }
                     Text(
                         text = stringResource(R.string.connecting_subtitle),
                         style = MaterialTheme.typography.bodySmall,
@@ -582,6 +604,16 @@ private fun TransportModeContent(
     onTargetAddressChange: (String) -> Unit,
     actions: DiscoveryActions
 ) {
+    if (isSearching && state.visibleName != null) {
+        VisibleNameCard(
+            visibleName = state.visibleName,
+            hint = if (state.transportMode == TransportMode.WIFI_DIRECT && state.visibleName != state.deviceName) {
+                stringResource(R.string.visible_name_hint_wifi_direct, state.deviceName)
+            } else {
+                stringResource(R.string.visible_name_hint)
+            }
+        )
+    }
     when (state.transportMode) {
         TransportMode.LAN -> LanSection(
             isListening = isSearching,
@@ -619,6 +651,32 @@ private fun TransportModeContent(
         } else {
             NearbyUnavailableCard(
                 onSwitchToWifiDirect = { actions.selectMode(TransportMode.WIFI_DIRECT) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun VisibleNameCard(visibleName: String, hint: String) {
+    val colors = MaterialTheme.colorScheme
+    Card(
+        colors = CardDefaults.cardColors(containerColor = colors.secondaryContainer),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite }
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = stringResource(R.string.visible_name, visibleName),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSecondaryContainer
+            )
+            Text(
+                text = hint,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSecondaryContainer
             )
         }
     }
