@@ -4,6 +4,8 @@ import com.soundlink.app.model.DiscoveredPeer
 import com.soundlink.app.model.PendingConnection
 import com.soundlink.app.model.QrConnectionPayload
 import com.soundlink.app.model.TransportMode
+import com.soundlink.app.video.VideoWireCodec
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -204,6 +206,59 @@ class LanConnectivityTransportTest {
                 server.disconnect()
                 Thread.sleep(100)
             }
+        }
+    }
+
+    @Test
+    fun lanTcpDeliversVideoFramesAndStopSignalOverLoopback() {
+        val port = ServerSocket(0).use { it.localPort }
+        val connectedLatch = CountDownLatch(2)
+        val frameLatch = CountDownLatch(1)
+        val stopLatch = CountDownLatch(1)
+        var receivedPacket: ByteArray? = null
+
+        val server = LanTcpTransport(port, object : NoOpListener() {
+            override fun onConnected(peerId: String, peerName: String, mode: TransportMode) {
+                connectedLatch.countDown()
+            }
+
+            override fun onVideoFrameReceived(packet: ByteArray) {
+                receivedPacket = packet
+                frameLatch.countDown()
+            }
+
+            override fun onVideoStopped() {
+                stopLatch.countDown()
+            }
+        })
+        val client = LanTcpTransport(port + 1, object : NoOpListener() {
+            override fun onConnected(peerId: String, peerName: String, mode: TransportMode) {
+                connectedLatch.countDown()
+            }
+        })
+
+        try {
+            server.startDiscoveryAndAdvertising("Host")
+            Thread.sleep(150)
+            client.connectToPeer("127.0.0.1:$port", "Guest")
+            assertTrue(connectedLatch.await(5, TimeUnit.SECONDS))
+
+            val sent = VideoWireCodec.encode(
+                flags = VideoWireCodec.FLAG_KEY_FRAME,
+                width = 1280,
+                height = 720,
+                ptsUs = 42_000L,
+                payload = byteArrayOf(0, 0, 0, 1, 0x65, 0x11, 0x22)
+            )
+            client.sendVideoFrame(sent)
+            assertTrue("Video frame did not arrive", frameLatch.await(5, TimeUnit.SECONDS))
+            assertArrayEquals(sent, receivedPacket)
+
+            client.sendVideoStop()
+            assertTrue("Video stop did not arrive", stopLatch.await(5, TimeUnit.SECONDS))
+        } finally {
+            client.disconnect()
+            server.disconnect()
         }
     }
 

@@ -16,11 +16,14 @@ interface TransportListener {
     fun onDisconnected(reason: String?)
     fun onControlReceived(json: String)
     fun onAudioStreamReceived(inputStream: InputStream)
+    fun onVideoFrameReceived(packet: ByteArray) {}
+    fun onVideoStopped() {}
     fun onError(message: String)
 }
 
 interface PeerTransport {
     val mode: TransportMode
+    val supportsVideo: Boolean get() = false
     fun startDiscoveryAndAdvertising(deviceName: String)
     fun stopDiscoveryAndAdvertising()
     fun connectToPeer(peerId: String, localDeviceName: String)
@@ -30,6 +33,8 @@ interface PeerTransport {
     fun sendControl(json: String)
     fun openAudioSendStream(): OutputStream?
     fun closeAudioSendStream()
+    fun sendVideoFrame(packet: ByteArray) {}
+    fun sendVideoStop() {}
 }
 
 data class QrHostInfo(

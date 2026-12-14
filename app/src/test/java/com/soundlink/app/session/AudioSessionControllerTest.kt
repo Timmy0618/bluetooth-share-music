@@ -12,6 +12,8 @@ import com.soundlink.app.transport.PeerTransport
 import com.soundlink.app.transport.QrConnectable
 import com.soundlink.app.transport.QrHostInfo
 import com.soundlink.app.transport.TransportListener
+import com.soundlink.app.video.VideoPreset
+import com.soundlink.app.video.VideoWireCodec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -143,11 +145,79 @@ class AudioSessionControllerTest {
         assertEquals(ConnectionState.Idle, env.controller.uiState.value.connectionState)
     }
 
+    @Test
+    fun screenShareLifecycleHandlesKeyFrameRequestsAndCleanup() {
+        val videoSink = FakeVideoSink()
+        val env = TestEnv(videoSink = videoSink)
+        env.controller.startSearching()
+        env.controller.onConnected("peer-1", "PhoneB", TransportMode.LAN)
+
+        env.controller.setShareScreenWithAudio(true)
+        env.controller.setVideoPreset(VideoPreset.FHD_1080_30)
+        assertTrue(env.controller.uiState.value.shareScreenWithAudio)
+        assertEquals(VideoPreset.FHD_1080_30, env.controller.uiState.value.videoPreset)
+
+        val encoder = FakeVideoEncoder()
+        var projectionStopped = false
+        env.controller.startSharingAudio(
+            sourceType = AudioSourceType.SYSTEM_AUDIO,
+            frameSource = IdleFrameSource(),
+            detailLabel = "全部系統聲音",
+            includeMediaProjection = true,
+            videoEncoder = encoder,
+            onStopped = { projectionStopped = true }
+        )
+        assertTrue(env.controller.uiState.value.isSharingMyScreen)
+
+        // Peer requests keyframe -> encoder must receive requestSyncFrame()
+        env.controller.onControlReceived(ControlCommand.RequestKeyFrame.toJson())
+        assertEquals(1, encoder.syncFrameRequests)
+
+        // Peer pauses watching -> canSendVideoToPeer() becomes false to save power
+        env.controller.onControlReceived(ControlCommand.WatchVideoState(false).toJson())
+        assertFalse(env.controller.canSendVideoToPeer())
+
+        // Peer resumes watching -> triggers sync frame & resumes sending
+        env.controller.onControlReceived(ControlCommand.WatchVideoState(true).toJson())
+        assertTrue(env.controller.canSendVideoToPeer())
+        assertEquals(2, encoder.syncFrameRequests)
+
+        // Incoming peer video frame updates resolution and forwards to sink
+        val incoming = VideoWireCodec.encode(VideoWireCodec.FLAG_KEY_FRAME, 720, 1280, 100L, byteArrayOf(1, 2, 3))
+        env.controller.onVideoFrameReceived(incoming)
+        assertTrue(env.controller.uiState.value.isPeerSharingScreen)
+        assertEquals(720, env.controller.uiState.value.peerVideoWidth)
+        assertEquals(1280, env.controller.uiState.value.peerVideoHeight)
+        assertEquals(1, videoSink.receivedFrames)
+
+        // Disconnect must stop encoder, invoke projection cleanup, and stop video sink
+        env.controller.disconnect()
+        assertTrue(encoder.stopped)
+        assertTrue(projectionStopped)
+        assertTrue(env.transport.videoStopSent)
+        assertEquals(1, videoSink.stopCount)
+        assertFalse(env.controller.uiState.value.isSharingMyScreen)
+        assertFalse(env.controller.uiState.value.isPeerSharingScreen)
+    }
+
+    @Test
+    fun nearbyModeRejectsScreenShareDueToLowBandwidth() {
+        val env = TestEnv(transportSupportsVideo = false)
+        env.controller.startSearching()
+        env.controller.onConnected("ep-1", "PhoneB", TransportMode.NEARBY)
+
+        env.controller.setShareScreenWithAudio(true)
+        assertFalse(env.controller.uiState.value.shareScreenWithAudio)
+        assertTrue(env.controller.uiState.value.statusMessage?.contains("藍牙") == true)
+    }
+
     private class TestEnv(
         val prefs: FakePrefsPort = FakePrefsPort(),
-        val clock: () -> Long = { 1000L }
+        val clock: () -> Long = { 1000L },
+        val videoSink: VideoFrameSinkPort? = null,
+        transportSupportsVideo: Boolean = true
     ) {
-        val transport = FakeQrTransport()
+        val transport = FakeQrTransport(supportsVideo = transportSupportsVideo)
         val speaker = FakeSpeakerPort()
         val foreground = FakeForegroundPort()
         val pingScheduler = FakePingScheduler()
@@ -164,7 +234,8 @@ class AudioSessionControllerTest {
             pingSchedulerPort = pingScheduler,
             audioSinkFactory = { NoOpSink() },
             localIpProvider = { "192.168.1.10" },
-            elapsedRealtimeMs = clock
+            elapsedRealtimeMs = clock,
+            videoFrameSink = videoSink
         )
     }
 
@@ -213,11 +284,14 @@ class AudioSessionControllerTest {
         override fun shutdown() = stop()
     }
 
-    private class FakeQrTransport : PeerTransport, QrConnectable {
+    private class FakeQrTransport(
+        override val supportsVideo: Boolean = true
+    ) : PeerTransport, QrConnectable {
         override val mode: TransportMode = TransportMode.LAN
         val sentControls = mutableListOf<String>()
         val acceptedEndpoints = mutableListOf<String>()
         var disconnected = false
+        var videoStopSent = false
 
         override fun startDiscoveryAndAdvertising(deviceName: String) = Unit
         override fun stopDiscoveryAndAdvertising() = Unit
@@ -234,6 +308,9 @@ class AudioSessionControllerTest {
         }
         override fun openAudioSendStream(): OutputStream = ByteArrayOutputStream()
         override fun closeAudioSendStream() = Unit
+        override fun sendVideoStop() {
+            videoStopSent = true
+        }
 
         override fun prepareQrHost(
             deviceName: String,
@@ -267,5 +344,27 @@ class AudioSessionControllerTest {
         override fun play() = Unit
         override fun pauseAndFlush() = Unit
         override fun setVolume(volume: Float) = Unit
+    }
+
+    private class FakeVideoEncoder : VideoEncoderHandle {
+        var syncFrameRequests = 0
+        var stopped = false
+        override fun requestSyncFrame() {
+            syncFrameRequests++
+        }
+        override fun stop() {
+            stopped = true
+        }
+    }
+
+    private class FakeVideoSink : VideoFrameSinkPort {
+        var receivedFrames = 0
+        var stopCount = 0
+        override fun onVideoFrame(packet: ByteArray) {
+            receivedFrames++
+        }
+        override fun onVideoStopped() {
+            stopCount++
+        }
     }
 }

@@ -29,3 +29,13 @@ interface PingSchedulerPort {
     fun stop()
     fun shutdown()
 }
+
+interface VideoEncoderHandle {
+    fun requestSyncFrame()
+    fun stop()
+}
+
+interface VideoFrameSinkPort {
+    fun onVideoFrame(packet: ByteArray)
+    fun onVideoStopped()
+}

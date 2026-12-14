@@ -9,10 +9,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
+import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Binder
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
@@ -36,6 +39,8 @@ import com.soundlink.app.transport.NsdDiscoveryManager
 import com.soundlink.app.transport.PeerTransport
 import com.soundlink.app.transport.TransportListener
 import com.soundlink.app.transport.WifiDirectTransport
+import com.soundlink.app.video.ScreenVideoDecoder
+import com.soundlink.app.video.ScreenVideoEncoder
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.concurrent.Executors
@@ -64,6 +69,11 @@ class AudioShareService : Service() {
     lateinit var controller: AudioSessionController
         private set
 
+    lateinit var videoDecoder: ScreenVideoDecoder
+        private set
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
@@ -89,6 +99,14 @@ class AudioShareService : Service() {
             }
         }
 
+        videoDecoder = ScreenVideoDecoder(
+            onRequestKeyFrame = {
+                if (::controller.isInitialized) {
+                    controller.requestPeerKeyFrame()
+                }
+            }
+        )
+
         controller = AudioSessionController(
             defaultDeviceName = defaultModelName,
             transportFactory = transportFactory,
@@ -99,7 +117,8 @@ class AudioShareService : Service() {
             audioSinkFactory = { AudioTrackSink() },
             localIpProvider = ::resolveLocalIpv4,
             elapsedRealtimeMs = { SystemClock.elapsedRealtime() },
-            audioThreadPriorityHook = { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
+            audioThreadPriorityHook = { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) },
+            videoFrameSink = videoDecoder
         )
     }
 
@@ -113,7 +132,9 @@ class AudioShareService : Service() {
     }
 
     fun startSharingSystemAudio(resultCode: Int, data: Intent) {
-        if (controller.uiState.value.connectionState !is ConnectionState.Connected) {
+        val state = controller.uiState.value
+        val conn = state.connectionState as? ConnectionState.Connected
+        if (conn == null) {
             controller.reportStatusMessage("請先連線另一台裝置再分享音訊")
             return
         }
@@ -127,7 +148,15 @@ class AudioShareService : Service() {
             return
         }
 
-        val selectedApps = controller.uiState.value.selectedShareApps
+        // Android 14+ requires registering a callback before creating a VirtualDisplay
+        val projectionCallback = object : MediaProjection.Callback() {
+            override fun onStop() {
+                controller.stopSharingMyAudio(notifyPeer = true)
+            }
+        }
+        projection.registerCallback(projectionCallback, mainHandler)
+
+        val selectedApps = state.selectedShareApps
         val targetUids = selectedApps.map { it.uid }.toSet()
         val detailLabel = if (selectedApps.isEmpty()) {
             "全部系統聲音"
@@ -135,18 +164,44 @@ class AudioShareService : Service() {
             selectedApps.joinToString("、") { it.label }
         }
 
-        AudioRecordFrameSource.open(projection, targetUids)
-            .onSuccess { frameSource ->
-                controller.startSharingAudio(
-                    sourceType = AudioSourceType.SYSTEM_AUDIO,
-                    frameSource = frameSource,
-                    detailLabel = detailLabel,
-                    includeMediaProjection = true
-                )
+        val audioResult = AudioRecordFrameSource.open(projection, targetUids, ownsProjection = false)
+        val frameSource = audioResult.getOrElse { err ->
+            try { projection.unregisterCallback(projectionCallback) } catch (_: Exception) {}
+            try { projection.stop() } catch (_: Exception) {}
+            controller.reportStatusMessage(err.message ?: "無法啟動系統音訊擷取")
+            return
+        }
+
+        val wantsScreen = state.shareScreenWithAudio && conn.mode != TransportMode.NEARBY
+        val videoEncoder = if (wantsScreen) {
+            val dm = resources.displayMetrics
+            ScreenVideoEncoder.start(
+                projection = projection,
+                screenWidth = dm.widthPixels,
+                screenHeight = dm.heightPixels,
+                densityDpi = dm.densityDpi,
+                preset = state.videoPreset,
+                shouldSendVideo = { controller.canSendVideoToPeer() },
+                onEncodedPacket = { packet -> controller.sendEncodedVideoPacket(packet) }
+            ).getOrElse { err ->
+                controller.reportStatusMessage("${err.message}，已自動切換為純音訊分享")
+                null
             }
-            .onFailure { err ->
-                controller.reportStatusMessage(err.message ?: "無法啟動系統音訊擷取")
+        } else {
+            null
+        }
+
+        controller.startSharingAudio(
+            sourceType = AudioSourceType.SYSTEM_AUDIO,
+            frameSource = frameSource,
+            detailLabel = detailLabel,
+            includeMediaProjection = true,
+            videoEncoder = videoEncoder,
+            onStopped = {
+                try { projection.unregisterCallback(projectionCallback) } catch (_: Exception) {}
+                try { projection.stop() } catch (_: Exception) {}
             }
+        )
     }
 
     private fun startForegroundCompat(includeMediaProjection: Boolean) {

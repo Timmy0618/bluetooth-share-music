@@ -15,7 +15,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class AudioRecordFrameSource private constructor(
     private val record: AudioRecord,
-    private val projection: MediaProjection
+    private val projection: MediaProjection,
+    private val ownsProjection: Boolean
 ) : PcmFrameSource {
 
     companion object {
@@ -24,7 +25,8 @@ class AudioRecordFrameSource private constructor(
         @SuppressLint("MissingPermission")
         fun open(
             projection: MediaProjection,
-            targetUids: Set<Int> = emptySet()
+            targetUids: Set<Int> = emptySet(),
+            ownsProjection: Boolean = true
         ): Result<AudioRecordFrameSource> {
             val configBuilder = AudioPlaybackCaptureConfiguration.Builder(projection)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
@@ -60,18 +62,18 @@ class AudioRecordFrameSource private constructor(
                     .build()
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to build AudioRecord", e)
-                projection.stop()
+                if (ownsProjection) projection.stop()
                 return Result.failure(IllegalStateException("無法啟動系統音訊擷取：${e.localizedMessage}", e))
             }
 
             if (record.state != AudioRecord.STATE_INITIALIZED) {
                 record.release()
-                projection.stop()
+                if (ownsProjection) projection.stop()
                 return Result.failure(IllegalStateException("系統音訊擷取器初始化失敗"))
             }
 
             record.startRecording()
-            return Result.success(AudioRecordFrameSource(record, projection))
+            return Result.success(AudioRecordFrameSource(record, projection, ownsProjection))
         }
     }
 
@@ -101,9 +103,11 @@ class AudioRecordFrameSource private constructor(
             record.release()
         } catch (_: Exception) {
         }
-        try {
-            projection.stop()
-        } catch (_: Exception) {
+        if (ownsProjection) {
+            try {
+                projection.stop()
+            } catch (_: Exception) {
+            }
         }
     }
 }

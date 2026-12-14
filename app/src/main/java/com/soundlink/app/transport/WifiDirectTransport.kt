@@ -36,6 +36,7 @@ class WifiDirectTransport(
     }
 
     override val mode: TransportMode = TransportMode.WIFI_DIRECT
+    override val supportsVideo: Boolean = true
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -60,6 +61,8 @@ class WifiDirectTransport(
             override fun onDisconnected(reason: String?) = listener.onDisconnected(reason)
             override fun onControlReceived(json: String) = listener.onControlReceived(json)
             override fun onAudioStreamReceived(inputStream: InputStream) = listener.onAudioStreamReceived(inputStream)
+            override fun onVideoFrameReceived(packet: ByteArray) = listener.onVideoFrameReceived(packet)
+            override fun onVideoStopped() = listener.onVideoStopped()
             override fun onError(message: String) = listener.onError(message)
         }
     )
@@ -222,6 +225,8 @@ class WifiDirectTransport(
     override fun sendControl(json: String) = lanTransport.sendControl(json)
     override fun openAudioSendStream(): OutputStream? = lanTransport.openAudioSendStream()
     override fun closeAudioSendStream() = lanTransport.closeAudioSendStream()
+    override fun sendVideoFrame(packet: ByteArray) = lanTransport.sendVideoFrame(packet)
+    override fun sendVideoStop() = lanTransport.sendVideoStop()
 
     @SuppressLint("MissingPermission")
     override fun disconnect() {

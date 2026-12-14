@@ -21,6 +21,7 @@ class LanConnectivityTransport(
 ) : PeerTransport, QrConnectable {
 
     override val mode: TransportMode = TransportMode.LAN
+    override val supportsVideo: Boolean = true
 
     private val tcpTransport = LanTcpTransport(
         listenPort = listenPort,
@@ -40,6 +41,8 @@ class LanConnectivityTransport(
             }
             override fun onControlReceived(json: String) = listener.onControlReceived(json)
             override fun onAudioStreamReceived(inputStream: InputStream) = listener.onAudioStreamReceived(inputStream)
+            override fun onVideoFrameReceived(packet: ByteArray) = listener.onVideoFrameReceived(packet)
+            override fun onVideoStopped() = listener.onVideoStopped()
             override fun onError(message: String) = listener.onError(message)
         }
     )
@@ -68,6 +71,8 @@ class LanConnectivityTransport(
     override fun sendControl(json: String) = tcpTransport.sendControl(json)
     override fun openAudioSendStream(): OutputStream? = tcpTransport.openAudioSendStream()
     override fun closeAudioSendStream() = tcpTransport.closeAudioSendStream()
+    override fun sendVideoFrame(packet: ByteArray) = tcpTransport.sendVideoFrame(packet)
+    override fun sendVideoStop() = tcpTransport.sendVideoStop()
 
     override fun disconnect() {
         nsdPort.stop()

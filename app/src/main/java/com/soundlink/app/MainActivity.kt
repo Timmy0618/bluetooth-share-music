@@ -11,6 +11,7 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.view.Surface
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -41,6 +42,7 @@ import com.soundlink.app.ui.DiscoveryScreen
 import com.soundlink.app.ui.SessionActions
 import com.soundlink.app.ui.SessionScreen
 import com.soundlink.app.ui.theme.SoundLinkTheme
+import com.soundlink.app.video.VideoPreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
@@ -144,11 +146,16 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val sessionActions = remember(controller) {
+                val sessionActions = remember(service, controller) {
                     object : SessionActions {
                         override fun selectShareApps(apps: List<ShareableApp>) { controller?.setSelectedShareApps(apps) }
                         override fun selectAudioCodec(codec: AudioCodec) { controller?.setAudioCodec(codec) }
                         override fun togglePlayLocalWhileSharing(playLocal: Boolean) { controller?.setPlayLocalAudioWhileSharing(playLocal) }
+                        override fun toggleShareScreen(enabled: Boolean) { controller?.setShareScreenWithAudio(enabled) }
+                        override fun selectVideoPreset(preset: VideoPreset) { controller?.setVideoPreset(preset) }
+                        override fun toggleWatchPeerScreen(watching: Boolean) { controller?.setWatchingPeerScreen(watching) }
+                        override fun attachVideoSurface(surface: Surface) { service?.videoDecoder?.attachSurface(surface) }
+                        override fun detachVideoSurface(surface: Surface) { service?.videoDecoder?.detachSurface(surface) }
                         override fun toggleListenPeer(listening: Boolean) { controller?.setListeningToPeer(listening) }
                         override fun changePeerVolume(volume: Float) { controller?.setPeerVolume(volume) }
                         override fun startShareSystemAudio() = requestSystemAudioCapture()

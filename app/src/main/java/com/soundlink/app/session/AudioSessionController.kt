@@ -18,6 +18,8 @@ import com.soundlink.app.model.TransportMode
 import com.soundlink.app.transport.PeerTransport
 import com.soundlink.app.transport.QrConnectable
 import com.soundlink.app.transport.TransportListener
+import com.soundlink.app.video.VideoPreset
+import com.soundlink.app.video.VideoWireCodec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,7 +40,8 @@ class AudioSessionController(
     private val audioSinkFactory: () -> AudioSink,
     private val localIpProvider: () -> String,
     private val elapsedRealtimeMs: () -> Long,
-    private val audioThreadPriorityHook: () -> Unit = {}
+    private val audioThreadPriorityHook: () -> Unit = {},
+    private val videoFrameSink: VideoFrameSinkPort? = null
 ) : TransportListener {
 
     private val _uiState = MutableStateFlow(
@@ -60,7 +63,17 @@ class AudioSessionController(
     private var isPeerListening = false
 
     @Volatile
+    private var isPeerWatchingVideo = true
+
+    @Volatile
     private var activeTransport: PeerTransport? = null
+
+    @Volatile
+    private var activeVideoEncoder: VideoEncoderHandle? = null
+
+    @Volatile
+    private var onStopSharingCleanup: (() -> Unit)? = null
+
     private var isForegroundActive = false
 
     private val audioSender = AudioStreamSender(onLevel = { _txLevel.value = it })
@@ -98,6 +111,49 @@ class AudioSessionController(
 
     fun setAudioCodec(codec: AudioCodec) {
         _uiState.update { it.copy(audioCodec = codec) }
+    }
+
+    fun setShareScreenWithAudio(enabled: Boolean) {
+        val conn = _uiState.value.connectionState as? ConnectionState.Connected
+        if (enabled && conn != null && !(activeTransport?.supportsVideo ?: (conn.mode != TransportMode.NEARBY))) {
+            _uiState.update {
+                it.copy(
+                    shareScreenWithAudio = false,
+                    statusMessage = "藍牙/近場模式頻寬不足，請使用區域網、QR Code 或 Wi-Fi Direct 分享畫面"
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(shareScreenWithAudio = enabled) }
+    }
+
+    fun setVideoPreset(preset: VideoPreset) {
+        _uiState.update { it.copy(videoPreset = preset) }
+    }
+
+    fun setWatchingPeerScreen(watching: Boolean) {
+        _uiState.update { it.copy(isWatchingPeerScreen = watching) }
+        activeTransport?.sendControl(ControlCommand.WatchVideoState(watching).toJson())
+        if (watching) {
+            activeTransport?.sendControl(ControlCommand.RequestKeyFrame.toJson())
+        } else {
+            videoFrameSink?.onVideoStopped()
+        }
+    }
+
+    fun requestPeerKeyFrame() {
+        val state = _uiState.value
+        if (state.connectionState is ConnectionState.Connected && state.isPeerSharingScreen && state.isWatchingPeerScreen) {
+            activeTransport?.sendControl(ControlCommand.RequestKeyFrame.toJson())
+        }
+    }
+
+    fun canSendVideoToPeer(): Boolean =
+        isPeerWatchingVideo && _uiState.value.connectionState is ConnectionState.Connected
+
+    fun sendEncodedVideoPacket(packet: ByteArray) {
+        if (!canSendVideoToPeer()) return
+        activeTransport?.sendVideoFrame(packet)
     }
 
     fun reportStatusMessage(message: String) {
@@ -273,10 +329,14 @@ class AudioSessionController(
         sourceType: AudioSourceType,
         frameSource: PcmFrameSource,
         detailLabel: String = "",
-        includeMediaProjection: Boolean = false
+        includeMediaProjection: Boolean = false,
+        videoEncoder: VideoEncoderHandle? = null,
+        onStopped: (() -> Unit)? = null
     ) {
         if (_uiState.value.connectionState !is ConnectionState.Connected) {
+            videoEncoder?.stop()
             frameSource.close()
+            onStopped?.invoke()
             reportStatusMessage("請先連線另一台裝置再分享音訊")
             return
         }
@@ -285,10 +345,15 @@ class AudioSessionController(
 
         val outStream = activeTransport?.openAudioSendStream()
         if (outStream == null) {
+            videoEncoder?.stop()
             frameSource.close()
+            onStopped?.invoke()
             reportStatusMessage("無法建立音訊傳輸通道")
             return
         }
+
+        activeVideoEncoder = videoEncoder
+        onStopSharingCleanup = onStopped
 
         audioSender.start(
             source = frameSource,
@@ -303,18 +368,26 @@ class AudioSessionController(
             localSpeakerPort.setMuted(!_uiState.value.playLocalAudioWhileSharing)
         }
 
+        val hasVideo = videoEncoder != null
         activeTransport?.sendControl(
             ControlCommand.ShareState(
                 sharing = true,
                 source = sourceType,
-                detail = detailLabel
+                detail = detailLabel,
+                video = hasVideo
             ).toJson()
         )
         _uiState.update {
             it.copy(
                 isSharingMyAudio = true,
+                isSharingMyScreen = hasVideo,
                 myAudioSource = sourceType,
-                statusMessage = if (detailLabel.isNotBlank()) "正在分享：$detailLabel" else "正在分享內建測試音源"
+                statusMessage = when {
+                    hasVideo && detailLabel.isNotBlank() -> "正在分享畫面與聲音：$detailLabel"
+                    hasVideo -> "正在分享畫面與聲音"
+                    detailLabel.isNotBlank() -> "正在分享：$detailLabel"
+                    else -> "正在分享內建測試音源"
+                }
             )
         }
         foregroundHostPort.updateNotification()
@@ -330,19 +403,38 @@ class AudioSessionController(
     }
 
     fun stopSharingMyAudio(notifyPeer: Boolean = true) {
+        val wasSharingVideo = activeVideoEncoder != null || _uiState.value.isSharingMyScreen
+        activeVideoEncoder?.stop()
+        activeVideoEncoder = null
         localSpeakerPort.restoreIfMuted()
         audioSender.stop()
+        val cleanup = onStopSharingCleanup
+        onStopSharingCleanup = null
+        cleanup?.invoke()
+
         if (notifyPeer) {
             activeTransport?.closeAudioSendStream()
-            if (_uiState.value.isSharingMyAudio) {
+            if (wasSharingVideo) {
+                activeTransport?.sendVideoStop()
+            }
+            if (_uiState.value.isSharingMyAudio || wasSharingVideo) {
                 activeTransport?.sendControl(
-                    ControlCommand.ShareState(sharing = false, source = _uiState.value.myAudioSource).toJson()
+                    ControlCommand.ShareState(
+                        sharing = false,
+                        source = _uiState.value.myAudioSource,
+                        video = false
+                    ).toJson()
                 )
             }
         }
 
         _txLevel.value = 0f
-        _uiState.update { it.copy(isSharingMyAudio = false) }
+        _uiState.update {
+            it.copy(
+                isSharingMyAudio = false,
+                isSharingMyScreen = false
+            )
+        }
         if (isForegroundActive) {
             foregroundHostPort.updateNotification()
         }
@@ -366,8 +458,10 @@ class AudioSessionController(
     fun disconnect() {
         pingSchedulerPort.stop()
         isPeerListening = false
+        isPeerWatchingVideo = true
         stopSharingMyAudio(notifyPeer = true)
         playbackSession.stop()
+        videoFrameSink?.onVideoStopped()
         activeTransport?.disconnect()
         activeTransport = null
 
@@ -382,7 +476,11 @@ class AudioSessionController(
                 hotspotSsid = null,
                 hotspotPassphrase = null,
                 isSharingMyAudio = false,
+                isSharingMyScreen = false,
                 isPeerSharingAudio = false,
+                isPeerSharingScreen = false,
+                peerVideoWidth = 0,
+                peerVideoHeight = 0,
                 isListeningToPeer = false,
                 pingMs = null
             )
@@ -419,6 +517,7 @@ class AudioSessionController(
 
     override fun onConnected(peerId: String, peerName: String, mode: TransportMode) {
         isPeerListening = false
+        isPeerWatchingVideo = true
         playbackSession.setListening(false)
         // Nearby/Bluetooth RFCOMM (~1.2 Mbps) saturates on 1.54 Mbps PCM lossless causing 2000ms+ bufferbloat;
         // auto-select 4:1 ADPCM (~388 kbps) on Nearby, and lossless PCM on high-speed Wi-Fi/LAN.
@@ -432,7 +531,12 @@ class AudioSessionController(
                 connectionState = ConnectionState.Connected(peerId, peerName, mode),
                 discoveredPeers = emptyList(),
                 audioCodec = recommendedCodec,
+                shareScreenWithAudio = if (mode == TransportMode.NEARBY) false else it.shareScreenWithAudio,
                 isPeerSharingAudio = false,
+                isPeerSharingScreen = false,
+                peerVideoWidth = 0,
+                peerVideoHeight = 0,
+                isWatchingPeerScreen = true,
                 isListeningToPeer = false,
                 pingMs = null,
                 statusMessage = if (mode == TransportMode.NEARBY) {
@@ -455,10 +559,12 @@ class AudioSessionController(
     override fun onDisconnected(reason: String?) {
         pingSchedulerPort.stop()
         isPeerListening = false
+        isPeerWatchingVideo = true
         // Clear activeTransport BEFORE stopSharingMyAudio so we never write to a dead transport
         activeTransport = null
         stopSharingMyAudio(notifyPeer = false)
         playbackSession.stop()
+        videoFrameSink?.onVideoStopped()
         _txLevel.value = 0f
         _rxLevel.value = 0f
 
@@ -471,7 +577,11 @@ class AudioSessionController(
                 hotspotSsid = null,
                 hotspotPassphrase = null,
                 isSharingMyAudio = false,
+                isSharingMyScreen = false,
                 isPeerSharingAudio = false,
+                isPeerSharingScreen = false,
+                peerVideoWidth = 0,
+                peerVideoHeight = 0,
                 isListeningToPeer = false,
                 pingMs = null,
                 statusMessage = reason ?: "已中斷連線"
@@ -483,21 +593,32 @@ class AudioSessionController(
     override fun onControlReceived(json: String) {
         when (val cmd = ControlCommand.parse(json)) {
             is ControlCommand.ShareState -> {
+                val peerHasVideo = cmd.sharing && cmd.video
                 _uiState.update { state ->
                     state.copy(
                         isPeerSharingAudio = cmd.sharing,
+                        isPeerSharingScreen = peerHasVideo,
+                        peerVideoWidth = if (peerHasVideo) state.peerVideoWidth else 0,
+                        peerVideoHeight = if (peerHasVideo) state.peerVideoHeight else 0,
                         peerAudioSource = cmd.source,
                         peerSourceDetail = cmd.detail,
                         statusMessage = if (cmd.sharing) {
                             val label = cmd.detail.ifBlank { cmd.source.label }
-                            "對方正在分享「$label」，可隨時開啟收聽"
+                            if (peerHasVideo) {
+                                "對方正在投放畫面與「$label」"
+                            } else {
+                                "對方正在分享「$label」，可隨時開啟收聽"
+                            }
                         } else {
-                            "對方已停止分享音訊"
+                            "對方已停止分享"
                         }
                     )
                 }
                 if (!cmd.sharing) {
                     playbackSession.stop()
+                    videoFrameSink?.onVideoStopped()
+                } else if (!peerHasVideo) {
+                    videoFrameSink?.onVideoStopped()
                 }
             }
             is ControlCommand.ListenState -> {
@@ -511,6 +632,15 @@ class AudioSessionController(
                         }
                     )
                 }
+            }
+            is ControlCommand.WatchVideoState -> {
+                isPeerWatchingVideo = cmd.watching
+                if (cmd.watching) {
+                    activeVideoEncoder?.requestSyncFrame()
+                }
+            }
+            is ControlCommand.RequestKeyFrame -> {
+                activeVideoEncoder?.requestSyncFrame()
             }
             is ControlCommand.Ping -> {
                 activeTransport?.sendControl(ControlCommand.Pong(cmd.sentAtMs).toJson())
@@ -532,6 +662,35 @@ class AudioSessionController(
             beforeLoop = audioThreadPriorityHook
         )
         _uiState.update { it.copy(isPeerSharingAudio = true) }
+    }
+
+    override fun onVideoFrameReceived(packet: ByteArray) {
+        val state = _uiState.value
+        if (!state.isWatchingPeerScreen) return
+        val decoded = VideoWireCodec.decode(packet)
+        if (decoded != null &&
+            (!state.isPeerSharingScreen || state.peerVideoWidth != decoded.width || state.peerVideoHeight != decoded.height)
+        ) {
+            _uiState.update {
+                it.copy(
+                    isPeerSharingScreen = true,
+                    peerVideoWidth = decoded.width,
+                    peerVideoHeight = decoded.height
+                )
+            }
+        }
+        videoFrameSink?.onVideoFrame(packet)
+    }
+
+    override fun onVideoStopped() {
+        videoFrameSink?.onVideoStopped()
+        _uiState.update {
+            it.copy(
+                isPeerSharingScreen = false,
+                peerVideoWidth = 0,
+                peerVideoHeight = 0
+            )
+        }
     }
 
     override fun onError(message: String) {

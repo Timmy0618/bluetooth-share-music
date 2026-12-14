@@ -36,11 +36,14 @@ class LanTcpTransport(
         private const val FRAME_AUDIO_START: Byte = 0x03
         private const val FRAME_AUDIO_CHUNK: Byte = 0x04
         private const val FRAME_AUDIO_STOP: Byte = 0x05
+        private const val FRAME_VIDEO_FRAME: Byte = 0x06
+        private const val FRAME_VIDEO_STOP: Byte = 0x07
 
         private const val PIPE_BUFFER_SIZE = 16384
     }
 
     override val mode: TransportMode = TransportMode.LAN
+    override val supportsVideo: Boolean = true
 
     private val executorLock = Any()
     private var ioExecutor: ExecutorService? = null
@@ -210,6 +213,12 @@ class LanTcpTransport(
                     FRAME_AUDIO_STOP -> {
                         closeIncomingAudioPipe()
                     }
+                    FRAME_VIDEO_FRAME -> {
+                        listener.onVideoFrameReceived(payload)
+                    }
+                    FRAME_VIDEO_STOP -> {
+                        listener.onVideoStopped()
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -288,6 +297,18 @@ class LanTcpTransport(
         try {
             stream.close()
         } catch (_: Exception) {
+        }
+    }
+
+    override fun sendVideoFrame(packet: ByteArray) {
+        if (activeSocket == null || dataOut == null || packet.isEmpty()) return
+        sendFrame(FRAME_VIDEO_FRAME, packet)
+    }
+
+    override fun sendVideoStop() {
+        if (activeSocket == null || dataOut == null) return
+        executor().execute {
+            sendFrame(FRAME_VIDEO_STOP, ByteArray(0))
         }
     }
 
