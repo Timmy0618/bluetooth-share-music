@@ -216,7 +216,10 @@ class LanTcpTransport(
                     }
                     FRAME_AUDIO_CHUNK -> {
                         try {
-                            incomingAudioPipeOut?.write(payload)
+                            incomingAudioPipeOut?.let {
+                                it.write(payload)
+                                it.flush() // write() alone doesn't wake a blocked reader (1s poll)
+                            }
                         } catch (_: IOException) {
                             closeIncomingAudioPipe()
                         }

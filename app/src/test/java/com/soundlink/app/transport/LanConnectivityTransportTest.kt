@@ -316,6 +316,55 @@ class LanConnectivityTransportTest {
         }
     }
 
+    @Test
+    fun audioChunkWakesBlockedReaderPromptly() {
+        val port = ServerSocket(0).use { it.localPort }
+        val connectedLatch = CountDownLatch(2)
+        val firstChunk = CountDownLatch(1)
+        val secondChunk = CountDownLatch(1)
+
+        val server = LanTcpTransport(port, object : NoOpListener() {
+            override fun onConnected(peerId: String, peerName: String, mode: TransportMode) {
+                connectedLatch.countDown()
+            }
+
+            override fun onAudioStreamReceived(inputStream: InputStream) {
+                Thread {
+                    try {
+                        val buf = ByteArray(972)
+                        if (inputStream.read(buf) > 0) firstChunk.countDown()
+                        if (inputStream.read(buf) > 0) secondChunk.countDown()
+                    } catch (_: java.io.IOException) {
+                    }
+                }.apply { isDaemon = true }.start()
+            }
+        })
+        val client = LanTcpTransport(port + 1, object : NoOpListener() {
+            override fun onConnected(peerId: String, peerName: String, mode: TransportMode) {
+                connectedLatch.countDown()
+            }
+        })
+
+        try {
+            server.startDiscoveryAndAdvertising("Host")
+            Thread.sleep(150)
+            client.connectToPeer("127.0.0.1:$port", "Guest")
+            assertTrue(connectedLatch.await(5, TimeUnit.SECONDS))
+
+            val out = client.openAudioSendStream()!!
+            out.write(ByteArray(972))
+            assertTrue(firstChunk.await(5, TimeUnit.SECONDS))
+            Thread.sleep(50) // let the reader block on the now-empty pipe
+
+            // Without flush() the reader only notices on PipedInputStream's 1s poll
+            out.write(ByteArray(972))
+            assertTrue("Audio chunk sat in the pipe", secondChunk.await(500, TimeUnit.MILLISECONDS))
+        } finally {
+            client.disconnect()
+            server.disconnect()
+        }
+    }
+
     private class FakeNsdPort : NsdPort {
         val running = AtomicBoolean(false)
         val stopCalls = AtomicInteger(0)

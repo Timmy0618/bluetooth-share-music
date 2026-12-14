@@ -222,7 +222,13 @@ class NearbyTransport(
         closeAudioSendStream()
         return try {
             val pipedIn = PipedInputStream(PIPE_BUFFER_SIZE)
-            val pipedOut = PipedOutputStream(pipedIn)
+            // Pipe writes don't wake a blocked reader (it polls at 1s); flush() does.
+            val pipedOut = object : PipedOutputStream(pipedIn) {
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    super.write(b, off, len)
+                    flush()
+                }
+            }
             audioSendOutputStream = pipedOut
             nearbyClient.sendPayload(endpoint, Payload.fromStream(pipedIn))
             pipedOut
