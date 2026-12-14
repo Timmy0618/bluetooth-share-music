@@ -1,5 +1,6 @@
 package com.soundlink.app.ui
 
+import android.os.Build
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -101,7 +102,8 @@ fun SessionScreen(
     videoStatsFlow: StateFlow<VideoStats>,
     connected: ConnectionState.Connected,
     installedApps: List<ShareableApp>,
-    actions: SessionActions
+    actions: SessionActions,
+    supportsSystemAudioShare: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 ) {
     var showAppPicker by rememberSaveable { mutableStateOf(false) }
     var isFullscreenVideo by rememberSaveable { mutableStateOf(false) }
@@ -164,6 +166,7 @@ fun SessionScreen(
                             state = state,
                             connected = connected,
                             txLevelFlow = txLevelFlow,
+                            supportsSystemAudioShare = supportsSystemAudioShare,
                             actions = actions,
                             onOpenAppPicker = { showAppPicker = true }
                         )
@@ -190,6 +193,7 @@ fun SessionScreen(
                     state = state,
                     connected = connected,
                     txLevelFlow = txLevelFlow,
+                    supportsSystemAudioShare = supportsSystemAudioShare,
                     actions = actions,
                     onOpenAppPicker = { showAppPicker = true }
                 )
@@ -461,6 +465,7 @@ private fun MyAudioShareCard(
     state: SessionUiState,
     connected: ConnectionState.Connected,
     txLevelFlow: StateFlow<Float>,
+    supportsSystemAudioShare: Boolean,
     actions: SessionActions,
     onOpenAppPicker: () -> Unit
 ) {
@@ -499,10 +504,12 @@ private fun MyAudioShareCard(
                         )
                     }
                     Text(
-                        text = if (state.isSharingMyAudio) {
-                            stringResource(R.string.my_audio_sending, state.myAudioSource.label)
-                        } else {
-                            activeDetail
+                        text = when {
+                            state.isSharingMyAudio ->
+                                stringResource(R.string.my_audio_sending, state.myAudioSource.label)
+                            !supportsSystemAudioShare ->
+                                stringResource(R.string.my_audio_unsupported_android_version)
+                            else -> activeDetail
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (state.isSharingMyAudio) colors.primary else colors.onSurfaceVariant
@@ -510,6 +517,30 @@ private fun MyAudioShareCard(
                 }
             }
 
+            if (!supportsSystemAudioShare && !state.isSharingMyAudio) {
+                Button(
+                    onClick = {},
+                    enabled = false,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Rounded.Cast, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.action_share_requires_android_10))
+                }
+
+                if (BuildConfig.DEBUG) {
+                    OutlinedButton(
+                        onClick = actions::startShareTestTone,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Rounded.MusicNote, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.action_share_test_tone))
+                    }
+                }
+            } else {
             IsolatedAudioLevelMeter(
                 levelFlow = txLevelFlow,
                 activeColor = colors.primary
@@ -785,6 +816,7 @@ private fun MyAudioShareCard(
                         )
                     )
                 }
+            }
             }
         }
     }

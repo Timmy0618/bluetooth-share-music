@@ -96,6 +96,10 @@ class LocalHotspotHelper(context: Context) : HotspotPort {
         onFailed: (String) -> Unit
     ) {
         releaseJoinedNetwork()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            onFailed("Android 8 / 9 不支援自動切換熱點，請手動連上 Wi-Fi「$ssid」（密碼：$passphrase）後重試，或改用同 Wi-Fi / Wi-Fi Direct")
+            return
+        }
         try {
             val specifier = WifiNetworkSpecifier.Builder()
                 .setSsid(ssid)

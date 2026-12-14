@@ -6,6 +6,7 @@
     <!-- MainActivity & Permissions -->
     <string name="status_permissions_incomplete">部分權限尚未授予，可能無法使用近場連線或音訊擷取</string>
     <string name="status_audio_capture_cancelled">已取消系統音訊擷取授權</string>
+    <string name="status_system_audio_requires_android_10">系統音訊擷取需要 Android 10 以上，此裝置仍可正常作為收聽端</string>
     <string name="qr_scan_prompt">請掃描另一台手機的 SoundLink QR Code</string>
     <string name="permission_banner_message">此連線模式需要相關裝置權限（藍牙 / 附近裝置 / 定位），尚未授予可能導致無法探索或連線。</string>
     <string name="action_grant">授予</string>
@@ -42,6 +43,9 @@
     <string name="wifi_direct_description">直接透過 Android 系統 Wi-Fi Direct 建立點對點高頻寬連線，不經 Google Nearby，低延遲且穩定。請在兩支手機同時點開始掃描。</string>
     <string name="nearby_title">Google Nearby 無網路直連</string>
     <string name="nearby_description">透過藍牙探索並自動升級為 Wi-Fi Direct。請確認兩支手機皆已開啟藍牙與系統定位。</string>
+    <string name="nearby_gms_unavailable_description">此裝置未安裝 Google Play 服務（GMS），無法使用 Google Nearby。請改用上方的 QR Code、區域網或 Wi-Fi 直連（免 GMS）。</string>
+    <string name="action_switch_to_wifi_direct">改用 Wi-Fi 直連</string>
+    <string name="status_nearby_requires_gms">此裝置未安裝 Google Play 服務（GMS），請改用 QR Code、區域網或 Wi-Fi 直連</string>
     <string name="action_start_discovery">開始探索附近裝置</string>
     <string name="status_scanning_peers">正在掃描附近裝置...</string>
 
@@ -123,6 +127,8 @@
     <string name="action_cast_screen_selected_audio">投放畫面與 %1$d 個 App 聲音</string>
     <string name="action_share_all_audio">分享本機系統聲音（全部 App）</string>
     <string name="action_share_selected_audio">開始分享已選取的 %1$d 個 App 聲音</string>
+    <string name="action_share_requires_android_10">需要 Android 10 以上才可分享系統聲音</string>
+    <string name="my_audio_unsupported_android_version">Android 8 / 9 不支援系統音訊擷取，但本機仍可正常收聽對方音訊與觀看投影畫面。</string>
     <string name="action_share_test_tone">分享內建測試音源（開發驗證用）</string>
     <string name="action_stop_cast_screen_audio">停止投放畫面與音訊</string>
     <string name="action_stop_share_audio">停止分享我的音訊</string>

@@ -84,7 +84,8 @@ import kotlinx.coroutines.withContext
 fun DiscoveryScreen(
     state: SessionUiState,
     hasModePermissions: Boolean,
-    actions: DiscoveryActions
+    actions: DiscoveryActions,
+    isNearbySupported: Boolean = true
 ) {
     val colors = MaterialTheme.colorScheme
     var targetAddress by rememberSaveable {
@@ -153,6 +154,7 @@ fun DiscoveryScreen(
                         TransportModeContent(
                             state = state,
                             isSearching = isSearching,
+                            isNearbySupported = isNearbySupported,
                             targetAddress = targetAddress,
                             onTargetAddressChange = { targetAddress = it },
                             actions = actions
@@ -176,6 +178,7 @@ fun DiscoveryScreen(
                 TransportModeContent(
                     state = state,
                     isSearching = isSearching,
+                    isNearbySupported = isNearbySupported,
                     targetAddress = targetAddress,
                     onTargetAddressChange = { targetAddress = it },
                     actions = actions
@@ -574,6 +577,7 @@ private fun DeviceAndModeCard(
 private fun TransportModeContent(
     state: SessionUiState,
     isSearching: Boolean,
+    isNearbySupported: Boolean,
     targetAddress: String,
     onTargetAddressChange: (String) -> Unit,
     actions: DiscoveryActions
@@ -601,16 +605,58 @@ private fun TransportModeContent(
             onStopSearch = actions::stopSearch,
             onConnectPeer = actions::connectPeer
         )
-        TransportMode.NEARBY -> PeerScanSection(
-            title = stringResource(R.string.nearby_title),
-            description = stringResource(R.string.nearby_description),
-            icon = Icons.AutoMirrored.Rounded.BluetoothSearching,
-            isSearching = isSearching,
-            peers = state.discoveredPeers,
-            onStartSearch = actions::startSearch,
-            onStopSearch = actions::stopSearch,
-            onConnectPeer = actions::connectPeer
-        )
+        TransportMode.NEARBY -> if (isNearbySupported) {
+            PeerScanSection(
+                title = stringResource(R.string.nearby_title),
+                description = stringResource(R.string.nearby_description),
+                icon = Icons.AutoMirrored.Rounded.BluetoothSearching,
+                isSearching = isSearching,
+                peers = state.discoveredPeers,
+                onStartSearch = actions::startSearch,
+                onStopSearch = actions::stopSearch,
+                onConnectPeer = actions::connectPeer
+            )
+        } else {
+            NearbyUnavailableCard(
+                onSwitchToWifiDirect = { actions.selectMode(TransportMode.WIFI_DIRECT) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun NearbyUnavailableCard(onSwitchToWifiDirect: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Card(
+        colors = CardDefaults.cardColors(containerColor = colors.surfaceContainer),
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.nearby_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() }
+            )
+            Text(
+                text = stringResource(R.string.nearby_gms_unavailable_description),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant
+            )
+            Button(
+                onClick = onSwitchToWifiDirect,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.Rounded.WifiTethering, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.action_switch_to_wifi_direct))
+            }
+        }
     }
 }
 

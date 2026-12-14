@@ -30,7 +30,7 @@ android {
 
     defaultConfig {
         applicationId = "com.soundlink.app"
-        minSdk = 29
+        minSdk = 26
         targetSdk = 36
         versionCode = resolvedVersionCode
         versionName = resolvedVersionName

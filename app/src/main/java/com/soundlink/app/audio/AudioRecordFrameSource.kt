@@ -6,8 +6,10 @@ import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
+import android.os.Build
 import android.os.Process
 import android.util.Log
+import androidx.annotation.RequiresApi
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -22,6 +24,7 @@ class AudioRecordFrameSource private constructor(
     companion object {
         private const val TAG = "AudioRecordFrameSource"
 
+        @RequiresApi(Build.VERSION_CODES.Q)
         @SuppressLint("MissingPermission")
         fun open(
             projection: MediaProjection,

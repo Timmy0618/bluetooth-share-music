@@ -137,6 +137,10 @@ class AudioShareService : Service() {
     }
 
     fun startSharingSystemAudio(resultCode: Int, data: Intent) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            controller.reportStatusMessage("系統音訊擷取需要 Android 10 以上，此裝置仍可正常作為收聽端")
+            return
+        }
         val state = controller.uiState.value
         val conn = state.connectionState as? ConnectionState.Connected
         if (conn == null) {

@@ -2,6 +2,8 @@ package com.soundlink.app.transport
 
 import android.content.Context
 import android.util.Log
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.nearby.Nearby
 import com.google.android.gms.nearby.connection.AdvertisingOptions
 import com.google.android.gms.nearby.connection.ConnectionInfo
@@ -33,11 +35,32 @@ class NearbyTransport(
         private const val SERVICE_ID = "com.soundlink.app.NEARBY_AUDIO_V1"
         // 32KB avoids >1s bufferbloat over Bluetooth RFCOMM while still absorbing Wi-Fi Direct bursts
         private const val PIPE_BUFFER_SIZE = 32768
+
+        fun isGmsAvailable(context: Context): Boolean {
+            return try {
+                GoogleApiAvailability.getInstance()
+                    .isGooglePlayServicesAvailable(context.applicationContext) == ConnectionResult.SUCCESS
+            } catch (_: Throwable) {
+                false
+            }
+        }
     }
 
     override val mode: TransportMode = TransportMode.NEARBY
 
-    private val client: ConnectionsClient = Nearby.getConnectionsClient(context.applicationContext)
+    private val appContext = context.applicationContext
+    private val client: ConnectionsClient? by lazy {
+        if (isGmsAvailable(appContext)) {
+            try {
+                Nearby.getConnectionsClient(appContext)
+            } catch (e: Throwable) {
+                Log.w(TAG, "Failed to initialize Nearby ConnectionsClient", e)
+                null
+            }
+        } else {
+            null
+        }
+    }
     private var connectedEndpointId: String? = null
     private var pendingPeerNames = mutableMapOf<String, String>()
     private var audioSendOutputStream: PipedOutputStream? = null
@@ -121,6 +144,12 @@ class NearbyTransport(
     }
 
     override fun startDiscoveryAndAdvertising(deviceName: String) {
+        val nearbyClient = client
+        if (nearbyClient == null) {
+            listener.onError("此裝置未安裝 Google Play 服務（GMS），無法使用 Google Nearby，請改用 QR Code、區域網或 Wi-Fi 直連")
+            listener.onDisconnected("裝置不支援 Google Nearby")
+            return
+        }
         val advOptions = AdvertisingOptions.Builder()
             .setStrategy(Strategy.P2P_POINT_TO_POINT)
             .build()
@@ -128,13 +157,13 @@ class NearbyTransport(
             .setStrategy(Strategy.P2P_POINT_TO_POINT)
             .build()
 
-        client.startAdvertising(deviceName, SERVICE_ID, connectionLifecycleCallback, advOptions)
+        nearbyClient.startAdvertising(deviceName, SERVICE_ID, connectionLifecycleCallback, advOptions)
             .addOnFailureListener { e ->
                 Log.w(TAG, "startAdvertising failed", e)
                 listener.onError("無法啟動近場廣播：${e.localizedMessage ?: "模擬器不支援 Nearby"}")
             }
 
-        client.startDiscovery(SERVICE_ID, endpointDiscoveryCallback, discOptions)
+        nearbyClient.startDiscovery(SERVICE_ID, endpointDiscoveryCallback, discOptions)
             .addOnFailureListener { e ->
                 Log.w(TAG, "startDiscovery failed", e)
                 listener.onError("無法啟動近場掃描：${e.localizedMessage ?: "請改用區域網模式測試"}")
@@ -142,14 +171,20 @@ class NearbyTransport(
     }
 
     override fun stopDiscoveryAndAdvertising() {
-        client.stopAdvertising()
-        client.stopDiscovery()
+        client?.stopAdvertising()
+        client?.stopDiscovery()
     }
 
     override fun connectToPeer(peerId: String, localDeviceName: String) {
+        val nearbyClient = client
+        if (nearbyClient == null) {
+            listener.onError("此裝置未安裝 Google Play 服務（GMS），無法使用 Google Nearby")
+            listener.onDisconnected("裝置不支援 Google Nearby")
+            return
+        }
         // Stop discovery & advertising before requesting connection to avoid BLE/Wi-Fi radio contention
         stopDiscoveryAndAdvertising()
-        client.requestConnection(localDeviceName, peerId, connectionLifecycleCallback)
+        nearbyClient.requestConnection(localDeviceName, peerId, connectionLifecycleCallback)
             .addOnFailureListener { e ->
                 Log.w(TAG, "requestConnection failed", e)
                 listener.onError("發起連線失敗：${e.localizedMessage ?: "請確認兩台手機皆已開啟藍牙與定位"}")
@@ -158,19 +193,19 @@ class NearbyTransport(
     }
 
     override fun acceptConnection(endpointId: String) {
-        client.acceptConnection(endpointId, payloadCallback)
-            .addOnFailureListener { e ->
+        client?.acceptConnection(endpointId, payloadCallback)
+            ?.addOnFailureListener { e ->
                 listener.onError("接受連線失敗：${e.localizedMessage}")
             }
     }
 
     override fun rejectConnection(endpointId: String) {
-        client.rejectConnection(endpointId)
+        client?.rejectConnection(endpointId)
     }
 
     override fun disconnect() {
         closeAudioSendStream()
-        connectedEndpointId?.let { client.disconnectFromEndpoint(it) }
+        connectedEndpointId?.let { client?.disconnectFromEndpoint(it) }
         connectedEndpointId = null
         stopDiscoveryAndAdvertising()
     }
@@ -178,17 +213,18 @@ class NearbyTransport(
     override fun sendControl(json: String) {
         val endpoint = connectedEndpointId ?: return
         val payload = Payload.fromBytes(json.toByteArray(Charsets.UTF_8))
-        client.sendPayload(endpoint, payload)
+        client?.sendPayload(endpoint, payload)
     }
 
     override fun openAudioSendStream(): OutputStream? {
+        val nearbyClient = client ?: return null
         val endpoint = connectedEndpointId ?: return null
         closeAudioSendStream()
         return try {
             val pipedIn = PipedInputStream(PIPE_BUFFER_SIZE)
             val pipedOut = PipedOutputStream(pipedIn)
             audioSendOutputStream = pipedOut
-            client.sendPayload(endpoint, Payload.fromStream(pipedIn))
+            nearbyClient.sendPayload(endpoint, Payload.fromStream(pipedIn))
             pipedOut
         } catch (e: Exception) {
             Log.e(TAG, "Failed to open Nearby audio stream", e)

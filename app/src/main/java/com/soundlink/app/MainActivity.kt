@@ -71,6 +71,7 @@ import com.soundlink.app.model.SessionUiState
 import com.soundlink.app.model.ShareableApp
 import com.soundlink.app.model.TransportMode
 import com.soundlink.app.service.AudioShareService
+import com.soundlink.app.transport.NearbyTransport
 import com.soundlink.app.ui.DiscoveryActions
 import com.soundlink.app.ui.DiscoveryScreen
 import com.soundlink.app.ui.SessionActions
@@ -165,13 +166,22 @@ class MainActivity : ComponentActivity() {
                 var installedApps by remember { mutableStateOf<List<ShareableApp>>(emptyList()) }
                 val snackbarHostState = remember { SnackbarHostState() }
 
-                val hasModePermissions = remember(uiState.transportMode, permissionRevision) {
-                    missingPermissions(permissionsForTransport(uiState.transportMode)).isEmpty()
+                val isNearbySupported = remember { NearbyTransport.isGmsAvailable(this@MainActivity) }
+                val hasModePermissions = remember(uiState.transportMode, permissionRevision, isNearbySupported) {
+                    if (uiState.transportMode == TransportMode.NEARBY && !isNearbySupported) {
+                        true
+                    } else {
+                        missingPermissions(permissionsForTransport(uiState.transportMode)).isEmpty()
+                    }
                 }
 
-                // Load installed launchable apps off the main thread
-                LaunchedEffect(Unit) {
-                    installedApps = withContext(Dispatchers.IO) { loadShareableApps() }
+                val supportsSystemAudioShare = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
+                // Load installed launchable apps off the main thread (only needed on Android 10+)
+                LaunchedEffect(supportsSystemAudioShare) {
+                    if (supportsSystemAudioShare) {
+                        installedApps = withContext(Dispatchers.IO) { loadShareableApps() }
+                    }
                 }
 
                 LaunchedEffect(uiState.statusMessage) {
@@ -199,6 +209,10 @@ class MainActivity : ComponentActivity() {
 
                         override fun startSearch() {
                             val mode = controller?.uiState?.value?.transportMode ?: TransportMode.LAN
+                            if (mode == TransportMode.NEARBY && !isNearbySupported) {
+                                controller?.reportStatusMessage(getString(R.string.status_nearby_requires_gms))
+                                return
+                            }
                             requestPermissionsIfNeeded(permissionsForTransport(mode)) {
                                 controller?.startSearching()
                             }
@@ -330,12 +344,14 @@ class MainActivity : ComponentActivity() {
                                 videoStatsFlow = controller?.videoStats ?: fallbackStats,
                                 connected = connectedState,
                                 installedApps = installedApps,
+                                supportsSystemAudioShare = supportsSystemAudioShare,
                                 actions = sessionActions
                             )
                         } else {
                             DiscoveryScreen(
                                 state = uiState,
                                 hasModePermissions = hasModePermissions,
+                                isNearbySupported = isNearbySupported,
                                 actions = discoveryActions
                             )
                         }
@@ -372,6 +388,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestSystemAudioCapture() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            audioService?.controller?.reportStatusMessage(
+                getString(R.string.status_system_audio_requires_android_10)
+            )
+            return
+        }
         val required = buildList {
             add(Manifest.permission.RECORD_AUDIO)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
