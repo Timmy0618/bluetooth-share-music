@@ -22,7 +22,11 @@ val resolvedVersionCode = (project.findProperty("appVersionCode") as? String)?.t
     ?: gitCommitCount()
 val resolvedVersionName = (project.findProperty("appVersionName") as? String)
     ?.takeIf { it.isNotBlank() }
-    ?: "1.2.8"
+    ?: "1.2.9"
+
+// Never commit the key. CI passes these from GitHub Secrets as ORG_GRADLE_PROJECT_* env vars;
+// without them the release APK is built unsigned.
+val releaseKeystore = (findProperty("soundlinkKeystore") as? String)?.takeIf { it.isNotBlank() }
 
 android {
     namespace = "com.soundlink.app"
@@ -39,22 +43,21 @@ android {
     }
 
     signingConfigs {
-        getByName("debug") {
-            storeFile = file("soundlink-dev.jks")
-            storePassword = "soundlink123"
-            keyAlias = "soundlink"
-            keyPassword = "soundlink123"
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = findProperty("soundlinkKeystorePassword") as? String
+                keyAlias = "soundlink"
+                keyPassword = storePassword
+            }
         }
     }
 
     buildTypes {
-        debug {
-            signingConfig = signingConfigs.getByName("debug")
-        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

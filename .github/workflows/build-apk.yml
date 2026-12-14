@@ -46,13 +46,27 @@ jobs:
       - name: Run Audio Quality & Unit Tests
         run: ./gradlew testDebugUnitTest --no-daemon
 
+      - name: Decode signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SOUNDLINK_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -n "$KEYSTORE_BASE64" ]]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "ORG_GRADLE_PROJECT_soundlinkKeystore=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "::error::SOUNDLINK_KEYSTORE_BASE64 is missing; refusing to publish an unsigned APK"
+            exit 1
+          fi
+
       - name: Build Release APK
+        env:
+          ORG_GRADLE_PROJECT_soundlinkKeystorePassword: ${{ secrets.SOUNDLINK_KEYSTORE_PASSWORD }}
         run: ./gradlew assembleRelease --no-daemon -PappVersionName=${{ steps.version.outputs.name }}
 
       - name: Prepare APK filename
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/SoundLink-release.apk
+          cp app/build/outputs/apk/release/app-release*.apk dist/SoundLink-release.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

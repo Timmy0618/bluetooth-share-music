@@ -11,6 +11,7 @@
 ## CI/CD 自動產出 APK（GitHub Actions）
 - 每次 push 至 `main` 或開 PR，[build-apk.yml](.github/workflows/build-apk.yml) 會自動編譯並上傳 `SoundLink-release-apk` Artifact（可直接在 GitHub **Actions** 分頁下載）。
 - `main` 為開發分支，`release` 為發布分支（永遠指向最新已發布版本）。在 `release` 上推送 `v*` 標籤時，會自動建立 **GitHub Release** 並附上 `SoundLink-release.apk`。
+- Release APK 以 GitHub Secrets 內的金鑰簽章。v1.2.9 起更換金鑰，從 v1.2.8 或更早版本升級時，需先解除安裝舊版。
 
 ## 本機建置與雙模擬器測試
 
