@@ -1,8 +1,5 @@
 package com.soundlink.app.video
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-
 enum class VideoPreset(
     val label: String,
     val shortLabel: String,
@@ -106,23 +103,49 @@ object VideoWireCodec {
         length: Int = payload.size
     ): ByteArray {
         val out = ByteArray(HEADER_BYTES + length)
-        val buf = ByteBuffer.wrap(out).order(ByteOrder.BIG_ENDIAN)
-        buf.put(flags.toByte())
-        buf.putInt(width)
-        buf.putInt(height)
-        buf.putLong(ptsUs)
-        System.arraycopy(payload, offset, out, HEADER_BYTES, length)
+        out[0] = flags.toByte()
+        out[1] = (width ushr 24).toByte()
+        out[2] = (width ushr 16).toByte()
+        out[3] = (width ushr 8).toByte()
+        out[4] = width.toByte()
+        out[5] = (height ushr 24).toByte()
+        out[6] = (height ushr 16).toByte()
+        out[7] = (height ushr 8).toByte()
+        out[8] = height.toByte()
+        out[9] = (ptsUs ushr 56).toByte()
+        out[10] = (ptsUs ushr 48).toByte()
+        out[11] = (ptsUs ushr 40).toByte()
+        out[12] = (ptsUs ushr 32).toByte()
+        out[13] = (ptsUs ushr 24).toByte()
+        out[14] = (ptsUs ushr 16).toByte()
+        out[15] = (ptsUs ushr 8).toByte()
+        out[16] = ptsUs.toByte()
+        if (length > 0) {
+            System.arraycopy(payload, offset, out, HEADER_BYTES, length)
+        }
         return out
     }
 
     fun decode(bytes: ByteArray): VideoFramePacket? {
         if (bytes.size < HEADER_BYTES) return null
-        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
-        val flags = buf.get().toInt() and 0xFF
-        val width = buf.getInt()
-        val height = buf.getInt()
-        val ptsUs = buf.getLong()
+        val flags = bytes[0].toInt() and 0xFF
+        val width = ((bytes[1].toInt() and 0xFF) shl 24) or
+            ((bytes[2].toInt() and 0xFF) shl 16) or
+            ((bytes[3].toInt() and 0xFF) shl 8) or
+            (bytes[4].toInt() and 0xFF)
+        val height = ((bytes[5].toInt() and 0xFF) shl 24) or
+            ((bytes[6].toInt() and 0xFF) shl 16) or
+            ((bytes[7].toInt() and 0xFF) shl 8) or
+            (bytes[8].toInt() and 0xFF)
         if (width <= 0 || height <= 0 || width > 8192 || height > 8192) return null
+        val ptsUs = ((bytes[9].toLong() and 0xFFL) shl 56) or
+            ((bytes[10].toLong() and 0xFFL) shl 48) or
+            ((bytes[11].toLong() and 0xFFL) shl 40) or
+            ((bytes[12].toLong() and 0xFFL) shl 32) or
+            ((bytes[13].toLong() and 0xFFL) shl 24) or
+            ((bytes[14].toLong() and 0xFFL) shl 16) or
+            ((bytes[15].toLong() and 0xFFL) shl 8) or
+            (bytes[16].toLong() and 0xFFL)
         val payloadLen = bytes.size - HEADER_BYTES
         val payload = ByteArray(payloadLen)
         if (payloadLen > 0) {

@@ -29,6 +29,24 @@ object ImaAdpcmCodec {
         15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767
     )
 
+    // Precomputed (idx << 4 | code) -> signed predictor delta and clamped next index.
+    // Eliminates data-dependent branch mispredictions in both encodeBlock and decodeBlock.
+    private val DELTA_TABLE = IntArray(89 * 16) { key ->
+        val step = STEP_TABLE[key ushr 4]
+        val code = key and 0x0F
+        var delta = step shr 3
+        if ((code and 4) != 0) delta += step
+        if ((code and 2) != 0) delta += step shr 1
+        if ((code and 1) != 0) delta += step shr 2
+        if ((code and 8) != 0) -delta else delta
+    }
+
+    private val NEXT_INDEX_TABLE = IntArray(89 * 16) { key ->
+        val idx = key ushr 4
+        val code = key and 0x0F
+        (idx + INDEX_TABLE[code]).coerceIn(0, 88)
+    }
+
     class Encoder {
         private var leftPred = 0
         private var leftIdx = 0
@@ -36,13 +54,20 @@ object ImaAdpcmCodec {
         private var rightIdx = 0
 
         fun encodeBlock(pcm: ByteArray, outBlock: ByteArray) {
-            outBlock[0] = (leftPred and 0xFF).toByte()
-            outBlock[1] = ((leftPred shr 8) and 0xFF).toByte()
-            outBlock[2] = leftIdx.toByte()
-            outBlock[3] = (rightPred and 0xFF).toByte()
-            outBlock[4] = ((rightPred shr 8) and 0xFF).toByte()
-            outBlock[5] = rightIdx.toByte()
+            var lPred = leftPred
+            var lIdx = leftIdx
+            var rPred = rightPred
+            var rIdx = rightIdx
 
+            outBlock[0] = (lPred and 0xFF).toByte()
+            outBlock[1] = ((lPred shr 8) and 0xFF).toByte()
+            outBlock[2] = lIdx.toByte()
+            outBlock[3] = (rPred and 0xFF).toByte()
+            outBlock[4] = ((rPred shr 8) and 0xFF).toByte()
+            outBlock[5] = rIdx.toByte()
+
+            val stepTable = STEP_TABLE
+            val nextIndexTable = NEXT_INDEX_TABLE
             var pcmOff = 0
             var outOff = HEADER_SIZE
             for (i in 0 until AudioConfig.SAMPLES_PER_FRAME) {
@@ -50,90 +75,98 @@ object ImaAdpcmCodec {
                 val rightSample = (pcm[pcmOff + 2].toInt() and 0xFF) or (pcm[pcmOff + 3].toInt() shl 8)
                 pcmOff += 4
 
-                val lCode = encodeSample(leftSample, isLeft = true)
-                val rCode = encodeSample(rightSample, isLeft = false)
-                outBlock[outOff++] = ((lCode and 0x0F) or ((rCode and 0x0F) shl 4)).toByte()
-            }
-        }
+                // Encode left
+                val lStep = stepTable[lIdx]
+                var lDiff = leftSample - lPred
+                var lCode = 0
+                if (lDiff < 0) {
+                    lCode = 8
+                    lDiff = -lDiff
+                }
+                var lDelta = lStep shr 3
+                if (lDiff >= lStep) {
+                    lCode = lCode or 4
+                    lDiff -= lStep
+                    lDelta += lStep
+                }
+                val lHalf = lStep shr 1
+                if (lDiff >= lHalf) {
+                    lCode = lCode or 2
+                    lDiff -= lHalf
+                    lDelta += lHalf
+                }
+                val lQuarter = lStep shr 2
+                if (lDiff >= lQuarter) {
+                    lCode = lCode or 1
+                    lDelta += lQuarter
+                }
+                lPred = if ((lCode and 8) != 0) lPred - lDelta else lPred + lDelta
+                if (lPred > 32767) lPred = 32767 else if (lPred < -32768) lPred = -32768
+                lIdx = nextIndexTable[(lIdx shl 4) or lCode]
 
-        private fun encodeSample(sample: Int, isLeft: Boolean): Int {
-            var pred = if (isLeft) leftPred else rightPred
-            var idx = if (isLeft) leftIdx else rightIdx
-            val step = STEP_TABLE[idx]
-            var diff = sample - pred
-            var code = 0
-            if (diff < 0) {
-                code = 8
-                diff = -diff
-            }
-            var delta = step shr 3
-            if (diff >= step) {
-                code = code or 4
-                diff -= step
-                delta += step
-            }
-            val halfStep = step shr 1
-            if (diff >= halfStep) {
-                code = code or 2
-                diff -= halfStep
-                delta += halfStep
-            }
-            val quarterStep = step shr 2
-            if (diff >= quarterStep) {
-                code = code or 1
-                delta += quarterStep
-            }
-            pred = if ((code and 8) != 0) pred - delta else pred + delta
-            pred = pred.coerceIn(-32768, 32767)
-            idx = (idx + INDEX_TABLE[code]).coerceIn(0, 88)
+                // Encode right
+                val rStep = stepTable[rIdx]
+                var rDiff = rightSample - rPred
+                var rCode = 0
+                if (rDiff < 0) {
+                    rCode = 8
+                    rDiff = -rDiff
+                }
+                var rDelta = rStep shr 3
+                if (rDiff >= rStep) {
+                    rCode = rCode or 4
+                    rDiff -= rStep
+                    rDelta += rStep
+                }
+                val rHalf = rStep shr 1
+                if (rDiff >= rHalf) {
+                    rCode = rCode or 2
+                    rDiff -= rHalf
+                    rDelta += rHalf
+                }
+                val rQuarter = rStep shr 2
+                if (rDiff >= rQuarter) {
+                    rCode = rCode or 1
+                    rDelta += rQuarter
+                }
+                rPred = if ((rCode and 8) != 0) rPred - rDelta else rPred + rDelta
+                if (rPred > 32767) rPred = 32767 else if (rPred < -32768) rPred = -32768
+                rIdx = nextIndexTable[(rIdx shl 4) or rCode]
 
-            if (isLeft) {
-                leftPred = pred
-                leftIdx = idx
-            } else {
-                rightPred = pred
-                rightIdx = idx
+                outBlock[outOff++] = (lCode or (rCode shl 4)).toByte()
             }
-            return code
+
+            leftPred = lPred
+            leftIdx = lIdx
+            rightPred = rPred
+            rightIdx = rIdx
         }
     }
 
     fun decodeBlock(block: ByteArray, outPcm: ByteArray) {
         var leftPred = (block[0].toInt() and 0xFF) or (block[1].toInt() shl 8)
-        var leftIdx = (block[2].toInt() and 0xFF).coerceIn(0, 88)
+        var leftIdx = block[2].toInt() and 0xFF
+        if (leftIdx > 88) leftIdx = 88
         var rightPred = (block[3].toInt() and 0xFF) or (block[4].toInt() shl 8)
-        var rightIdx = (block[5].toInt() and 0xFF).coerceIn(0, 88)
+        var rightIdx = block[5].toInt() and 0xFF
+        if (rightIdx > 88) rightIdx = 88
 
+        val deltaTable = DELTA_TABLE
+        val nextIndexTable = NEXT_INDEX_TABLE
         var inOff = HEADER_SIZE
         var pcmOff = 0
         for (i in 0 until AudioConfig.SAMPLES_PER_FRAME) {
             val packed = block[inOff++].toInt() and 0xFF
-            val lCode = packed and 0x0F
-            val rCode = (packed ushr 4) and 0x0F
+            val lKey = (leftIdx shl 4) or (packed and 0x0F)
+            val rKey = (rightIdx shl 4) or (packed ushr 4)
 
-            // Decode left
-            run {
-                val step = STEP_TABLE[leftIdx]
-                var delta = step shr 3
-                if ((lCode and 4) != 0) delta += step
-                if ((lCode and 2) != 0) delta += step shr 1
-                if ((lCode and 1) != 0) delta += step shr 2
-                leftPred = (if ((lCode and 8) != 0) leftPred - delta else leftPred + delta)
-                    .coerceIn(-32768, 32767)
-                leftIdx = (leftIdx + INDEX_TABLE[lCode]).coerceIn(0, 88)
-            }
+            leftPred += deltaTable[lKey]
+            if (leftPred > 32767) leftPred = 32767 else if (leftPred < -32768) leftPred = -32768
+            leftIdx = nextIndexTable[lKey]
 
-            // Decode right
-            run {
-                val step = STEP_TABLE[rightIdx]
-                var delta = step shr 3
-                if ((rCode and 4) != 0) delta += step
-                if ((rCode and 2) != 0) delta += step shr 1
-                if ((rCode and 1) != 0) delta += step shr 2
-                rightPred = (if ((rCode and 8) != 0) rightPred - delta else rightPred + delta)
-                    .coerceIn(-32768, 32767)
-                rightIdx = (rightIdx + INDEX_TABLE[rCode]).coerceIn(0, 88)
-            }
+            rightPred += deltaTable[rKey]
+            if (rightPred > 32767) rightPred = 32767 else if (rightPred < -32768) rightPred = -32768
+            rightIdx = nextIndexTable[rKey]
 
             outPcm[pcmOff++] = (leftPred and 0xFF).toByte()
             outPcm[pcmOff++] = ((leftPred shr 8) and 0xFF).toByte()

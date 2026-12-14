@@ -57,18 +57,20 @@ object AudioConfig {
      */
     fun computeRmsLevel(buffer: ByteArray, length: Int): Float {
         if (length < 2) return 0f
-        var sumSq = 0.0
-        val sampleCount = length / 2
+        var sumSq = 0L
+        val sampleCount = length shr 1
+        val end = sampleCount shl 1
         var i = 0
-        while (i + 1 < length) {
-            val low = buffer[i].toInt() and 0xFF
-            val high = buffer[i + 1].toInt()
-            val sample = (high shl 8) or low
-            val norm = sample / 32768.0
-            sumSq += norm * norm
+        while (i < end) {
+            val sample = (buffer[i + 1].toInt() shl 8) or (buffer[i].toInt() and 0xFF)
+            sumSq += (sample * sample).toLong()
             i += 2
         }
-        val rms = sqrt(sumSq / sampleCount)
-        return (rms * 3.2).toFloat().coerceIn(0f, 1f)
+        val level = (sqrt(sumSq.toDouble() / sampleCount) * (3.2 / 32768.0)).toFloat()
+        return when {
+            level <= 0f -> 0f
+            level >= 1f -> 1f
+            else -> level
+        }
     }
 }
