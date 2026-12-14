@@ -22,7 +22,7 @@ val resolvedVersionCode = (project.findProperty("appVersionCode") as? String)?.t
     ?: gitCommitCount()
 val resolvedVersionName = (project.findProperty("appVersionName") as? String)
     ?.takeIf { it.isNotBlank() }
-    ?: "1.2.1"
+    ?: "1.2.2"
 
 android {
     namespace = "com.soundlink.app"
