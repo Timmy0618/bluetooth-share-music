@@ -140,6 +140,11 @@ class MainActivity : ComponentActivity() {
         startService(serviceIntent)
         bindService(serviceIntent, serviceConnection, Context.BIND_AUTO_CREATE)
 
+        // Ask for everything up front on a fresh launch, but not again on rotation/recreation
+        if (savedInstanceState == null) {
+            requestPermissionsIfNeeded(allRuntimePermissions())
+        }
+
         setContent {
             val darkTheme = isSystemInDarkTheme()
             DisposableEffect(darkTheme) {
@@ -394,13 +399,7 @@ class MainActivity : ComponentActivity() {
             )
             return
         }
-        val required = buildList {
-            add(Manifest.permission.RECORD_AUDIO)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-        requestPermissionsIfNeeded(required) {
+        requestPermissionsIfNeeded(permissionsForSystemAudio()) {
             launchMediaProjectionPrompt()
         }
     }
@@ -446,6 +445,19 @@ class MainActivity : ComponentActivity() {
             setOrientationLocked(false)
         }
         qrScanLauncher.launch(options)
+    }
+
+    // NEARBY's list is a superset of the other transports and the local hotspot
+    private fun allRuntimePermissions(): List<String> =
+        permissionsForTransport(TransportMode.NEARBY) +
+            permissionsForSystemAudio() +
+            Manifest.permission.CAMERA
+
+    private fun permissionsForSystemAudio(): List<String> = buildList {
+        add(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            add(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     private fun permissionsForTransport(mode: TransportMode): List<String> = when (mode) {
@@ -521,17 +533,15 @@ private fun DiscoveryTopAppBar() {
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.semantics { heading() }
                         )
-                        if (BuildConfig.DEBUG) {
-                            Text(
-                                text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onPrimaryContainer,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(colors.primaryContainer)
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onPrimaryContainer,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.primaryContainer)
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
                     }
                     Text(
                         text = stringResource(R.string.app_subtitle),
