@@ -205,7 +205,9 @@ class AudioStreamQualityTest {
             sender.sendLoop(
                 source = ByteArrayFrameSource(expectedPcm),
                 outputStream = outStream!!,
-                codec = codec
+                codec = codec,
+                // Live capture is paced; an instant 500ms burst would rightly trigger latency catch-up
+                shouldSendPacket = { Thread.sleep(5); true }
             )
 
             assertTrue("Timed out waiting for TCP audio stream ($codec)", audioReceivedLatch.await(5, TimeUnit.SECONDS))

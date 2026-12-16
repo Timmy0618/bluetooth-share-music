@@ -78,6 +78,8 @@ class ScreenVideoDecoder(
     }
 
     private fun decodeOnWorker(frame: VideoFramePacket): Boolean {
+        val needsKeyFrame: Boolean
+        val rendered: Boolean
         synchronized(lock) {
             if (frame.isConfig) {
                 cachedConfig = frame
@@ -101,10 +103,18 @@ class ScreenVideoDecoder(
                 waitingForKeyFrame = false
             }
 
-            val queued = feedInputLocked(frame, if (frame.isKeyFrame) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+            val flags = if (frame.isKeyFrame) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+            var queued = feedInputLocked(frame, flags)
             val drained = drainOutputLocked()
-            return queued || drained
+            // Input may have been full only because output was not drained yet
+            if (!queued) queued = feedInputLocked(frame, flags)
+            // A lost frame breaks every following P-frame, so restart from an IDR
+            if (!queued) waitingForKeyFrame = true
+            needsKeyFrame = !queued
+            rendered = queued || drained
         }
+        if (needsKeyFrame) onRequestKeyFrame()
+        return rendered
     }
 
     private fun resetCodecAndConfig() {
@@ -181,11 +191,13 @@ class ScreenVideoDecoder(
         var renderedAny = false
         try {
             while (true) {
-                val outIdx = decoder.dequeueOutputBuffer(bufferInfo, 0L)
+                // Wait briefly for the frame just fed, otherwise it only shows when the next one arrives
+                val timeoutUs = if (renderedAny) 0L else 10_000L
+                val outIdx = decoder.dequeueOutputBuffer(bufferInfo, timeoutUs)
                 if (outIdx >= 0) {
                     decoder.releaseOutputBuffer(outIdx, true)
                     renderedAny = true
-                } else {
+                } else if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
                     break
                 }
             }

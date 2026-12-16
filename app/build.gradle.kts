@@ -22,7 +22,7 @@ val resolvedVersionCode = (project.findProperty("appVersionCode") as? String)?.t
     ?: gitCommitCount()
 val resolvedVersionName = (project.findProperty("appVersionName") as? String)
     ?.takeIf { it.isNotBlank() }
-    ?: "1.2.10"
+    ?: "1.2.11"
 
 // Never commit the key. CI passes these from GitHub Secrets as ORG_GRADLE_PROJECT_* env vars;
 // without them the release APK is built unsigned.

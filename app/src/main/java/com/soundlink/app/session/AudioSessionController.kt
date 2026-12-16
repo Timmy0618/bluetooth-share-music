@@ -707,6 +707,10 @@ class AudioSessionController(
         videoFrameSink?.onVideoFrame(packet)
     }
 
+    override fun onVideoSendCongested() {
+        activeVideoEncoder?.onCongestion()
+    }
+
     override fun onVideoStopped() {
         videoFrameSink?.onVideoStopped()
         _uiState.update {

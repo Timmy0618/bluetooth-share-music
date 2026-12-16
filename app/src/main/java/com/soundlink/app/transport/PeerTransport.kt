@@ -20,6 +20,8 @@ interface TransportListener {
     fun onAudioStreamReceived(inputStream: InputStream)
     fun onVideoFrameReceived(packet: ByteArray) {}
     fun onVideoStopped() {}
+    /** The link can't keep up and outgoing frames were dropped; the encoder must back off and send an IDR. */
+    fun onVideoSendCongested() {}
     fun onError(message: String)
 }
 

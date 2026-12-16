@@ -28,7 +28,7 @@ class VideoDecodePipeline(
     private val decoderPort: VideoHardwareDecoderPort,
     private val onRequestKeyFrame: () -> Unit,
     private val onStats: (VideoStats) -> Unit = {},
-    private val maxQueueSize: Int = 4,
+    private val maxQueueSize: Int = 15, // ~0.5s at 30fps: a Wi-Fi burst decodes in well under that
     private val keyFrameRequestMinIntervalMs: Long = 500L,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val nanoTime: () -> Long = { System.nanoTime() }
@@ -63,16 +63,13 @@ class VideoDecodePipeline(
                 return
             }
 
-            if (droppingUntilKeyFrame) {
-                if (!frame.isKeyFrame) {
-                    droppedCount.incrementAndGet()
-                    return
-                }
-                // Fresh IDR arrived -> resume cleanly!
-                droppingUntilKeyFrame = false
-            }
+            // Fresh IDR arrived -> resume cleanly!
+            if (frame.isKeyFrame) droppingUntilKeyFrame = false
 
-            if (queue.size >= maxQueueSize) {
+            if (droppingUntilKeyFrame) {
+                droppedCount.incrementAndGet()
+                shouldRequestKeyFrame = shouldThrottleKeyFrameRequestLocked()
+            } else if (queue.size >= maxQueueSize) {
                 // Decoder is falling behind: purge stale queued non-config frames to cap latency
                 val evicted = purgeNonConfigFramesLocked()
                 if (evicted > 0) {

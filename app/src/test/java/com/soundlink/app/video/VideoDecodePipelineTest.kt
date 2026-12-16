@@ -160,4 +160,58 @@ class VideoDecodePipelineTest {
             pipeline.shutdown()
         }
     }
+
+    @Test
+    fun wifiBurstIsDecodedInsteadOfDiscarded() {
+        // Wi-Fi Direct power save / channel hops deliver ~400ms of 30fps video at once
+        val decoded = CountDownLatch(12)
+        val requests = AtomicInteger(0)
+        val pipeline = VideoDecodePipeline(
+            decoderPort = object : VideoHardwareDecoderPort {
+                override fun decodeFrame(frame: VideoFramePacket): Boolean {
+                    Thread.sleep(5)
+                    decoded.countDown()
+                    return true
+                }
+                override fun reset() = Unit
+            },
+            onRequestKeyFrame = { requests.incrementAndGet() }
+        )
+        try {
+            repeat(12) {
+                val flags = if (it == 0) VideoWireCodec.FLAG_KEY_FRAME else 0
+                pipeline.onVideoFrame(VideoWireCodec.encode(flags, 1280, 720, it.toLong(), ByteArray(64)))
+            }
+            assertTrue("${decoded.count} of 12 frames lost", decoded.await(2, TimeUnit.SECONDS))
+            assertEquals(0, requests.get())
+        } finally {
+            pipeline.shutdown()
+        }
+    }
+
+    @Test
+    fun keepsRequestingKeyFrameWhileFrozen() {
+        var now = 1000L
+        val requests = AtomicInteger(0)
+        val gate = CountDownLatch(1)
+        val pipeline = VideoDecodePipeline(
+            decoderPort = object : VideoHardwareDecoderPort {
+                override fun decodeFrame(frame: VideoFramePacket): Boolean = gate.await(5, TimeUnit.SECONDS)
+                override fun reset() = Unit
+            },
+            onRequestKeyFrame = { requests.incrementAndGet() },
+            maxQueueSize = 2,
+            clockMs = { now }
+        )
+        try {
+            repeat(10) { pipeline.onVideoFrame(VideoWireCodec.encode(0, 1280, 720, it.toLong(), ByteArray(8))) }
+            assertEquals(1, requests.get())
+            now += 600L
+            pipeline.onVideoFrame(VideoWireCodec.encode(0, 1280, 720, 11L, ByteArray(8)))
+            assertEquals(2, requests.get())
+        } finally {
+            gate.countDown()
+            pipeline.shutdown()
+        }
+    }
 }

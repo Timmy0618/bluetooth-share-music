@@ -43,6 +43,7 @@ class LanConnectivityTransport(
             override fun onAudioStreamReceived(inputStream: InputStream) = listener.onAudioStreamReceived(inputStream)
             override fun onVideoFrameReceived(packet: ByteArray) = listener.onVideoFrameReceived(packet)
             override fun onVideoStopped() = listener.onVideoStopped()
+            override fun onVideoSendCongested() = listener.onVideoSendCongested()
             override fun onError(message: String) = listener.onError(message)
         }
     )

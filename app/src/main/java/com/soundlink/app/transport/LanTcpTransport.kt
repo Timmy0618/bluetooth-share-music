@@ -42,8 +42,12 @@ class LanTcpTransport(
         private const val FRAME_VIDEO_FRAME: Byte = 0x06
         private const val FRAME_VIDEO_STOP: Byte = 0x07
 
-        private const val PIPE_BUFFER_SIZE = 16384
-        private const val MAX_QUEUED_VIDEO_FRAMES = 4
+        // Must exceed AudioPlaybackSession's 35-frame (67KB) catch-up threshold or catch-up never triggers
+        private const val PIPE_BUFFER_SIZE = 128 * 1024
+        // ~0.5s at 30fps: rides out Wi-Fi Direct stalls; P-frames are small so the backlog drains fast
+        private const val MAX_QUEUED_VIDEO_FRAMES = 15
+        // Keeps backlog in our droppable queue instead of seconds of it in the kernel
+        private const val SEND_BUFFER_BYTES = 256 * 1024
     }
 
     override val mode: TransportMode = TransportMode.LAN
@@ -77,9 +81,13 @@ class LanTcpTransport(
     @Volatile
     private var incomingAudioPipeOut: PipedOutputStream? = null
 
+    @Volatile
+    private var incomingAudioPipeIn: PipedInputStream? = null
+
     private val videoQueueLock = Any()
     private val videoSendQueue = LinkedBlockingQueue<ByteArray>()
     private val videoSenderRunning = AtomicBoolean(false)
+    private var awaitingKeyFrame = false // guarded by videoQueueLock
 
     @Volatile
     private var videoSenderThread: Thread? = null
@@ -172,6 +180,7 @@ class LanTcpTransport(
         try {
             socket.tcpNoDelay = true
             socket.keepAlive = true
+            socket.sendBufferSize = SEND_BUFFER_BYTES
             // Ping runs every 5s; if zero bytes arrive for 15s, break out of half-open zombie socket
             socket.soTimeout = 15_000
             activeSocket = socket
@@ -211,14 +220,20 @@ class LanTcpTransport(
                         closeIncomingAudioPipe()
                         val pipeIn = PipedInputStream(PIPE_BUFFER_SIZE)
                         val pipeOut = PipedOutputStream(pipeIn)
+                        incomingAudioPipeIn = pipeIn
                         incomingAudioPipeOut = pipeOut
                         listener.onAudioStreamReceived(pipeIn)
                     }
                     FRAME_AUDIO_CHUNK -> {
                         try {
-                            incomingAudioPipeOut?.let {
-                                it.write(payload)
-                                it.flush() // write() alone doesn't wake a blocked reader (1s poll)
+                            // A full pipe would block this thread and freeze video behind audio playback, so
+                            // drop the chunk instead (chunks are whole codec blocks: framing stays aligned)
+                            val queued = incomingAudioPipeIn?.available() ?: 0
+                            if (queued + length <= PIPE_BUFFER_SIZE) {
+                                incomingAudioPipeOut?.let {
+                                    it.write(payload)
+                                    it.flush() // write() alone doesn't wake a blocked reader (1s poll)
+                                }
                             }
                         } catch (_: IOException) {
                             closeIncomingAudioPipe()
@@ -320,25 +335,32 @@ class LanTcpTransport(
         val flags = packet[0].toInt() and 0xFF
         val isConfig = (flags and VideoWireCodec.FLAG_CONFIG) != 0
         val isKeyFrame = (flags and VideoWireCodec.FLAG_KEY_FRAME) != 0
+        var congested = false
         synchronized(videoQueueLock) {
-            if (videoSendQueue.size >= MAX_QUEUED_VIDEO_FRAMES) {
-                if (isConfig || isKeyFrame) {
-                    // Evict oldest non-config frame so SPS/PPS and IDR keyframes always get through
-                    val it = videoSendQueue.iterator()
-                    while (it.hasNext()) {
-                        val queued = it.next()
-                        val queuedIsConfig = ((queued[0].toInt() and 0xFF) and VideoWireCodec.FLAG_CONFIG) != 0
-                        if (!queuedIsConfig) {
-                            it.remove()
-                            break
+            val full = videoSendQueue.size >= MAX_QUEUED_VIDEO_FRAMES
+            when {
+                isConfig -> videoSendQueue.offer(packet)
+                isKeyFrame -> {
+                    // An IDR needs nothing before it, so stale queued frames only add latency
+                    if (full) {
+                        videoSendQueue.removeAll {
+                            ((it[0].toInt() and 0xFF) and VideoWireCodec.FLAG_CONFIG) == 0
                         }
                     }
+                    awaitingKeyFrame = false
                     videoSendQueue.offer(packet)
                 }
-                // Non-keyframe P-frame dropped under Wi-Fi congestion -> prevents bufferbloat & protects audio
-            } else {
-                videoSendQueue.offer(packet)
+                awaitingKeyFrame -> Unit // references a dropped frame: undecodable, don't waste airtime
+                full -> {
+                    awaitingKeyFrame = true
+                    congested = true
+                }
+                else -> videoSendQueue.offer(packet)
             }
+        }
+        if (congested) {
+            Log.w(TAG, "Video send queue full, dropping to next keyframe")
+            listener.onVideoSendCongested()
         }
     }
 
@@ -374,6 +396,7 @@ class LanTcpTransport(
         t?.interrupt()
         synchronized(videoQueueLock) {
             videoSendQueue.clear()
+            awaitingKeyFrame = false
         }
     }
 
@@ -383,6 +406,7 @@ class LanTcpTransport(
         } catch (_: Exception) {
         }
         incomingAudioPipeOut = null
+        incomingAudioPipeIn = null
     }
 
     private fun cleanupActiveSocket() {

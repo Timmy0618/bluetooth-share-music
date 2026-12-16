@@ -64,6 +64,7 @@ class WifiDirectTransport(
             override fun onAudioStreamReceived(inputStream: InputStream) = listener.onAudioStreamReceived(inputStream)
             override fun onVideoFrameReceived(packet: ByteArray) = listener.onVideoFrameReceived(packet)
             override fun onVideoStopped() = listener.onVideoStopped()
+            override fun onVideoSendCongested() = listener.onVideoSendCongested()
             override fun onError(message: String) = listener.onError(message)
         }
     )
@@ -103,6 +104,7 @@ class WifiDirectTransport(
                         if (info != null && info.groupFormed) {
                             // Stop active Wi-Fi P2P scanning once group forms to save radio power & avoid jitter
                             p2pManager.stopPeerDiscovery(channel, null)
+                            logGroupFrequency()
                             if (tcpStarted.compareAndSet(false, true)) {
                                 if (info.isGroupOwner) {
                                     Log.i(TAG, "Wi-Fi Direct Group Owner ready, listening on $port")
@@ -123,6 +125,15 @@ class WifiDirectTransport(
                     }
                 }
             }
+        }
+    }
+
+    /** 2.4 GHz groups often can't sustain video; this tells link limits apart from app bugs in logcat. */
+    @SuppressLint("MissingPermission")
+    private fun logGroupFrequency() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        p2pManager.requestGroupInfo(channel) { group ->
+            if (group != null) Log.i(TAG, "Wi-Fi Direct group frequency: ${group.frequency} MHz")
         }
     }
 

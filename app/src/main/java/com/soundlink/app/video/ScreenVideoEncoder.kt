@@ -23,12 +23,15 @@ class ScreenVideoEncoder private constructor(
     private val virtualDisplay: VirtualDisplay,
     private val width: Int,
     private val height: Int,
+    private val maxBitrateBps: Int,
     private val shouldSendVideo: () -> Boolean,
     private val onEncodedPacket: (ByteArray) -> Unit
 ) : VideoEncoderHandle {
 
     companion object {
         private const val TAG = "ScreenVideoEncoder"
+        private const val MIN_BITRATE_BPS = 800_000
+        private const val BITRATE_RECOVERY_NS = 10_000_000_000L
 
         fun start(
             projection: MediaProjection,
@@ -73,6 +76,7 @@ class ScreenVideoEncoder private constructor(
                     virtualDisplay = virtualDisplay,
                     width = width,
                     height = height,
+                    maxBitrateBps = preset.bitrateBps,
                     shouldSendVideo = shouldSendVideo,
                     onEncodedPacket = onEncodedPacket
                 )
@@ -96,8 +100,10 @@ class ScreenVideoEncoder private constructor(
                 setInteger(MediaFormat.KEY_FRAME_RATE, preset.fps)
                 // 2s IDR interval saves ~25% bandwidth & encoder power; REQ_KEYFRAME still gives instant recovery
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-                // Static screens only repeat once per second (~90% less idle Wi-Fi & encoder power vs 100ms)
-                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 1_000_000L)
+                // KEY_FRAME_RATE is only a rate-control hint: without this cap a 120Hz screen is encoded at 120fps
+                setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, preset.fps.toFloat())
+                // Also delivers the last frame of a motion if the cap skipped it, so keep this short
+                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 250_000L)
                 setInteger(MediaFormat.KEY_PRIORITY, 0)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     setInteger(MediaFormat.KEY_LATENCY, 0)
@@ -112,6 +118,7 @@ class ScreenVideoEncoder private constructor(
                     setInteger(MediaFormat.KEY_BIT_RATE, preset.bitrateBps)
                     setInteger(MediaFormat.KEY_FRAME_RATE, preset.fps)
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                    setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, preset.fps.toFloat())
                 }
                 codec.configure(fallback, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             }
@@ -124,6 +131,10 @@ class ScreenVideoEncoder private constructor(
     @Volatile
     private var cachedConfigPacket: ByteArray? = null
     private var drainThread: Thread? = null
+
+    // Only touched on the drain thread (onCongestion is raised synchronously from onEncodedPacket)
+    private var bitrateBps = maxBitrateBps
+    private var lastBitrateChangeNs = 0L
 
     private fun startDrainLoop() {
         val thread = Thread({
@@ -167,6 +178,7 @@ class ScreenVideoEncoder private constructor(
                                 cachedConfigPacket?.let { onEncodedPacket(it) }
                             }
                             onEncodedPacket(packet)
+                            recoverBitrate()
                         }
                     }
                 } catch (e: Exception) {
@@ -193,6 +205,27 @@ class ScreenVideoEncoder private constructor(
                 putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
             }
             codec.setParameters(params)
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onCongestion() {
+        setBitrate(bitrateBps * 7 / 10)
+        requestSyncFrame()
+    }
+
+    private fun recoverBitrate() {
+        if (bitrateBps < maxBitrateBps && System.nanoTime() - lastBitrateChangeNs > BITRATE_RECOVERY_NS) {
+            setBitrate(bitrateBps * 5 / 4)
+        }
+    }
+
+    private fun setBitrate(target: Int) {
+        bitrateBps = target.coerceIn(MIN_BITRATE_BPS, maxBitrateBps)
+        lastBitrateChangeNs = System.nanoTime()
+        Log.i(TAG, "Video bitrate -> ${bitrateBps / 1000}kbps")
+        try {
+            codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitrateBps) })
         } catch (_: Exception) {
         }
     }

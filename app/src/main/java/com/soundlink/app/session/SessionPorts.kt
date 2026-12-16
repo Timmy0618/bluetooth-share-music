@@ -32,6 +32,8 @@ interface PingSchedulerPort {
 
 interface VideoEncoderHandle {
     fun requestSyncFrame()
+    /** Link is slower than the stream: lower the bitrate and restart from a keyframe. */
+    fun onCongestion() = requestSyncFrame()
     fun stop()
 }
 

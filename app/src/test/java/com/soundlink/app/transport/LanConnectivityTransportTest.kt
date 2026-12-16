@@ -317,6 +317,82 @@ class LanConnectivityTransportTest {
     }
 
     @Test
+    fun audioBacklogNeverStallsVideoOnTheSharedSocket() {
+        val port = ServerSocket(0).use { it.localPort }
+        val audioOpened = CountDownLatch(1)
+        val videoArrived = CountDownLatch(1)
+        val connected = CountDownLatch(1)
+        val server = LanTcpTransport(port, object : NoOpListener() {
+            // Nobody reads the pipe: stands in for playback that is behind after a Wi-Fi stall
+            override fun onAudioStreamReceived(inputStream: InputStream) = audioOpened.countDown()
+            override fun onVideoFrameReceived(packet: ByteArray) = videoArrived.countDown()
+        })
+        val client = LanTcpTransport(port, object : NoOpListener() {
+            override fun onConnected(peerId: String, peerName: String, mode: TransportMode) = connected.countDown()
+        })
+        try {
+            server.startDiscoveryAndAdvertising("S")
+            Thread.sleep(200)
+            client.connectToPeer("127.0.0.1:$port", "C")
+            assertTrue(connected.await(5, TimeUnit.SECONDS))
+            val audio = client.openAudioSendStream()!!
+            repeat(200) { audio.write(ByteArray(1920)) } // 2s of PCM
+            assertTrue(audioOpened.await(2, TimeUnit.SECONDS))
+            client.sendVideoFrame(VideoWireCodec.encode(VideoWireCodec.FLAG_KEY_FRAME, 1280, 720, 1L, ByteArray(64)))
+            assertTrue("Video stuck behind audio backlog", videoArrived.await(2, TimeUnit.SECONDS))
+        } finally {
+            client.disconnect()
+            server.disconnect()
+        }
+    }
+
+    @Test
+    fun congestedSenderNeverSendsFramesWhoseReferenceWasDropped() {
+        ServerSocket(0).use { raw ->
+            val connected = CountDownLatch(1)
+            val client = LanTcpTransport(raw.localPort, object : NoOpListener() {
+                override fun onConnected(peerId: String, peerName: String, mode: TransportMode) = connected.countDown()
+            })
+            try {
+                client.connectToPeer("127.0.0.1:${raw.localPort}", "C")
+                val socket = raw.accept().apply { soTimeout = 1000 }
+                java.io.DataOutputStream(socket.getOutputStream()).apply { writeByte(1); writeInt(1); writeByte(65); flush() }
+                assertTrue(connected.await(5, TimeUnit.SECONDS))
+
+                fun send(range: IntRange, size: Int) = range.forEach {
+                    val flags = if (it == 0 || it == 80) VideoWireCodec.FLAG_KEY_FRAME else 0
+                    client.sendVideoFrame(VideoWireCodec.encode(flags, 1280, 720, it.toLong(), ByteArray(size)))
+                    Thread.sleep(2)
+                }
+                send(0..59, 256 * 1024) // peer is not reading -> congestion
+
+                val received = java.util.Collections.synchronizedList(mutableListOf<Long>())
+                val reader = Thread {
+                    val input = java.io.DataInputStream(socket.getInputStream().buffered())
+                    try {
+                        while (true) {
+                            val type = input.readByte()
+                            val body = ByteArray(input.readInt()).also(input::readFully)
+                            if (type.toInt() == 6) received.add(VideoWireCodec.decode(body)!!.ptsUs)
+                        }
+                    } catch (_: java.io.IOException) {
+                    }
+                }.apply { start() }
+                Thread.sleep(300) // congestion clears
+                send(60..89, 1024)
+                reader.join(5000)
+
+                assertTrue("Test never caused congestion", received.size < 90)
+                assertTrue("Keyframe must get through", received.contains(80L))
+                val broken = received.zipWithNext().filter { (a, b) -> b != a + 1 && b != 80L }
+                assertTrue("Undecodable frames sent after gaps $broken", broken.isEmpty())
+            } finally {
+                client.disconnect()
+            }
+        }
+    }
+
+    @Test
     fun audioChunkWakesBlockedReaderPromptly() {
         val port = ServerSocket(0).use { it.localPort }
         val connectedLatch = CountDownLatch(2)
